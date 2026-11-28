@@ -39,6 +39,11 @@ export interface NewsItem {
   stocks?: StockRef[]
   analysis?: Analysis | null
   analysisStatus?: AnalysisStatus
+  /**
+   * 市场归属：'A股' / '港股' / '海外' / '商品'。
+   * 判不出时后端给 null —— 那时不渲染标签，不要在前端补一个「其他」。
+   */
+  board?: string | null
 }
 
 export interface Stats {

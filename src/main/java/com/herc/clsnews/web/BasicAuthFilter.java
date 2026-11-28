@@ -102,7 +102,8 @@ public class BasicAuthFilter extends OncePerRequestFilter {
      * <p>比只读账号更严 —— 连聚合数字都不给。演示的用途是看「这条新闻模型怎么判」，
      * 而「今天有多少人在用、累计多少访客」是站主的运营数据，跟演示无关。
      */
-    private static final Set<String> GUEST_DENY = Set.of("/api/visits", "/api/visits/logs");
+    private static final Set<String> GUEST_DENY =
+            Set.of("/api/visits", "/api/visits/logs");
 
     /**
      * 只读账号唯一允许的非 GET 请求。
@@ -119,6 +120,17 @@ public class BasicAuthFilter extends OncePerRequestFilter {
      * 在不同的容器/版本上规范化时机不一致，就不给它留判断空间。
      */
     private static final Pattern ANALYZE_PATH = Pattern.compile("^/api/news/\\d+/analyze$");
+
+    /**
+     * 游客唯一允许的写接口。
+     *
+     * <p>只放行单条分析：它是演示的核心，额度由 {@code security.guest-daily-cap} 兜。
+     * 自由问答（{@code /api/agent/research}）不放行 —— 一次多轮工具调用比单条分析贵
+     * 一个数量级，而演示「模型怎么判这条新闻」用不到它。
+     *
+     * <p>只读账号（{@code ro}）**不在**这里：它的定义就是不产生花费。
+     */
+    private static final Set<String> GUEST_POST = Set.of("/api/visit/ping");
 
     /** 前端构建产物，浏览器加载时不会带任何凭证头。 */
     private static final String ASSET_PREFIX = "/assets/";
@@ -276,7 +288,7 @@ public class BasicAuthFilter extends OncePerRequestFilter {
         String m = req.getMethod();
         if ("GET".equals(m) || "HEAD".equals(m) || "OPTIONS".equals(m)) return true;
         if (!"POST".equals(m)) return false;
-        if (READ_ONLY_POST.contains(uri)) return true;
+        if (GUEST_POST.contains(uri)) return true;
         if (ANALYZE_PATH.matcher(uri).matches()) {
             return !"true".equalsIgnoreCase(req.getParameter("force"));
         }

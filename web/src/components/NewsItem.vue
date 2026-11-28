@@ -8,6 +8,8 @@ const props = defineProps<{
   keyword: string
   canAnalyze: boolean
   analyzing: boolean
+  /** 从主线浮层点引用跳过来时短暂高亮这一条，否则用户不知道该看哪一行 */
+  highlight?: boolean
 }>()
 
 const emit = defineEmits<{ (e: 'analyze'): void }>()
@@ -36,6 +38,25 @@ const actionLabel = computed(() => {
   if (props.analyzing || props.item.analysisStatus === 'analyzing') return '分析中'
   if (props.item.analysisStatus === 'failed') return '重试分析'
   return '分析'
+})
+
+/**
+ * 标签的悬停说明。
+ *
+ * <p>文案刻意写成「别按 A 股逻辑推」而不是「港股新闻」：这个 App 的读者默认用 A 股框架
+ * 读每一条，标签存在的意义就是提醒换框架，而不是做分类展示。
+ */
+const boardTip = computed(() => {
+  switch (props.item.board) {
+    case '港股':
+      return '港股相关，涨跌逻辑与 A 股不同'
+    case '海外':
+      return '境外市场相关，别按 A 股框架推'
+    case '商品':
+      return '期货 / 现货盘面，别按 A 股框架推'
+    default:
+      return ''
+  }
 })
 
 /** H5 直接开行情页；小程序没有浏览器，退化成复制代码 */
@@ -75,12 +96,22 @@ function openSource(): void {
 </script>
 
 <template>
-  <view class="item">
+  <view class="item" :class="{ flash: highlight }">
     <view class="time">
       <text class="hm">{{ t.hm }}</text>
       <text class="dd" :class="{ today: t.today }">{{ t.day }}</text>
       <text v-if="level === 'A'" class="lv a" title="头条级消息">A</text>
       <text v-else-if="level === 'B'" class="lv b" title="宏观 / 外交 / 大盘类消息">B</text>
+      <!--
+        市场归属标签。放时间列而不是正文上方，是因为这条列本来就是轻量元信息区，
+        多一个 10px 标签只加十几像素；放正文上方会每条多占一整行。
+      -->
+      <text
+        v-if="item.board"
+        class="bd"
+        :class="{ plain: item.board === 'A股' }"
+        :title="boardTip"
+      >{{ item.board }}</text>
     </view>
 
     <view class="body">
@@ -134,6 +165,32 @@ function openSource(): void {
   padding: 14px 0;
   border-bottom: 0.5px solid var(--line);
 }
+/*
+ * 从主线浮层点引用跳过来时的高亮：左侧一道竖线 + 极淡底色。
+ * 用 animation 而不是 class 切换，是为了让它自己消失 —— 用户滚走之后
+ * 一条一直发光的行会让人以为是未读。
+ */
+.item.flash {
+  animation: flash 1.6s ease-out;
+  border-left: 2px solid var(--amber);
+  padding-left: 10px;
+  margin-left: -12px;
+}
+@keyframes flash {
+  0%,
+  55% {
+    background: var(--mark-bg);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .item.flash {
+    animation: none;
+    background: var(--mark-bg);
+  }
+}
 
 .time {
   width: 52px;
@@ -175,6 +232,26 @@ function openSource(): void {
 .lv.b {
   color: var(--amber);
   border-color: var(--amber-line);
+}
+
+/*
+ * 市场标签。和 A/B 徽标同一套几何（10px / 无底 / 细边框），只在「有没有框」上做层级：
+ * 有框 = 这条不是 A 股、要换框架读；无框（A股）= 默认语境，不抢注意力。
+ * 不用彩色 —— 这一列已经有一个琥珀色徽标了，再加四种颜色会把时间列变成彩虹。
+ */
+.bd {
+  font-size: 10px;
+  line-height: 1.4;
+  padding: 0 4px;
+  border-radius: 3px;
+  align-self: flex-start;
+  border: 0.5px solid var(--line-2);
+  color: var(--muted);
+}
+.bd.plain {
+  padding: 0;
+  border-color: transparent;
+  color: var(--dim);
 }
 
 .body {

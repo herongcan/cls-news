@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.herc.clsnews.ai.AnalysisException;
 import com.herc.clsnews.ai.AnalysisService;
+import com.herc.clsnews.ai.NewsBoard;
 import com.herc.clsnews.config.AppProps;
 import com.herc.clsnews.job.IngestJob;
 import com.herc.clsnews.model.News;
@@ -414,18 +415,13 @@ public class NewsController {
     }
 
 
-    /**
-     * 当前请求的角色。没开鉴权时 {@link BasicAuthFilter} 这个 Bean 根本不存在，
-     * 请求属性也就没人设 —— 那种状态下按可写处理，和 /api/status 的口径保持一致。
-     */
+    /** 角色与额度口径收在 {@link Roles}，和自由问答接口共用同一份实现。 */
     private String roleOf(HttpServletRequest req) {
-        Object r = req.getAttribute(BasicAuthFilter.ROLE_ATTR);
-        return r == null ? BasicAuthFilter.ROLE_RW : String.valueOf(r);
+        return Roles.of(req);
     }
 
-    /** 游客有独立日额度；其余角色共用全局 daily-cap。null = 无独立上限。 */
     private Integer capOf(String role) {
-        return BasicAuthFilter.ROLE_GUEST.equals(role) ? props.getSecurity().getGuestDailyCap() : null;
+        return Roles.capOf(role, props);
     }
 
     /** 展示用的上限数字。无独立上限时要落到全局值，不能把 null 丢给前端。 */
@@ -434,9 +430,8 @@ public class NewsController {
         return c == null ? analysis.dailyCap() : c;
     }
 
-    /** 查用量的口径：游客看自己那本账，其他人看全站（daily-cap 是钱包保险丝）。 */
     private String quotaActor(String role) {
-        return BasicAuthFilter.ROLE_GUEST.equals(role) ? role : null;
+        return Roles.quotaActor(role);
     }
 
     private Map<String, Object> stats(String role) {
@@ -492,8 +487,36 @@ public class NewsController {
             text = text.substring(0, 60) + "…";
         }
 
+        // 标签用**全文**判，不用上面截断后的 text —— 截断只是为了少传字节，
+        // 拿它当分类依据会让同一条新闻在开/关全文模式时标签不一样。
+        String board = NewsBoard.overlay(NewsBoard.of(n.title(), n.content()), markets(analysis));
+
         return new NewsView(n.id(), n.publishTime(), n.level(), n.title(), text,
-                n.url(), stocks(n.stocksJson()), analysis, n.analysisStatus());
+                n.url(), stocks(n.stocksJson()), analysis, n.analysisStatus(), board);
+    }
+
+    /**
+     * 从已存的分析结果里取各标的的市场，供 {@link NewsBoard#overlay} 覆盖规则判断。
+     *
+     * <p>只取 {@code market}，不看 {@code sectors}：板块名是自由文本（「算力」「机器人」），
+     * 没有稳定的到市场的映射，拿它猜归属等于把模型的措辞当枚举用。
+     */
+    private List<String> markets(JsonNode analysis) {
+        if (analysis == null) {
+            return List.of();
+        }
+        JsonNode arr = analysis.get("stocks");
+        if (arr == null || !arr.isArray()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (JsonNode s : arr) {
+            String m = s.path("market").asText("");
+            if (!m.isBlank()) {
+                out.add(m);
+            }
+        }
+        return out;
     }
 
     private List<Map<String, String>> stocks(String json) {

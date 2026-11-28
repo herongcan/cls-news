@@ -176,6 +176,8 @@ class AuthMatrixTest {
         assertThat(callWithToken("GET", "/api/visits", guest, null).denied(403))
                 .as("访客数字是站主的运营数据，与演示无关").isTrue();
         assertThat(callWithToken("GET", "/api/visits/logs", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("POST", "/api/agent/research", guest, null).denied(403))
+                .as("自由问答一次多轮工具调用，比单条分析贵一个数量级，游客不开放").isTrue();
         assertThat(callWithToken("POST", "/api/news/1/analyze", guest, "true").denied(403))
                 .as("force 会无视新鲜度保护再花一次钱，只给运维").isTrue();
         assertThat(callWithToken("POST", "/api/news/1", guest, null).denied(403))
@@ -199,6 +201,10 @@ class AuthMatrixTest {
                 .as("明细里有别人的 IP 和 UA").isTrue();
         assertThat(callWithToken("POST", "/api/news/1/analyze", ro, null).denied(403))
                 .as("只读账号点分析就是烧钱").isTrue();
+        assertThat(callWithToken("GET", "/api/agent/threads", ro, null).passed())
+                .as("历史会话是纯读、0 token，只读账号没有理由看不到").isTrue();
+        assertThat(callWithToken("POST", "/api/agent/research", ro, null).denied(403))
+                .as("只读账号的定义就是不产生花费").isTrue();
     }
 
     // ---------- 令牌 ----------

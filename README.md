@@ -329,6 +329,7 @@ sudo ./restore.sh <备份文件> --yes                     # 真恢复（先另�
 | 登录一直失败 | 核对 `.env` 的 `APP_USER` / `APP_PASSWORD`；连错 5 次会锁 15 分钟（429） |
 | 分析返回 429 | 今日配额用尽（`daily-cap` / `guest-daily-cap`），或换票被限流 |
 | 问答返回 503 `NOT_READY` | 没配模型 key，或 `supports-tools=false` |
+| Navicat 连 `data/news.db` 报 14 / 5 | App Store 版有沙箱，读不到 WAL 的 `-wal`/`-shm`：先跑 `./tools/navicat-sync.sh`，再连 `~/Library/Containers/com.navicat.NavicatPremium/Data/Documents/cls-news-live.db`；要看实时数据用 IDEA 的 Database 面板 |
 
 ### 不要同时跑两个实例
 

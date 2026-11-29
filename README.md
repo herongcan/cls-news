@@ -1,36 +1,36 @@
-# cls-news · 财联社电报采集与问答
+# cls-news ·实时资讯分析助手
 
 抓财联社电报 → 存 SQLite → 网页 / 小程序看板 → DeepSeek 单条研判与自由问答。
 
-一个 Spring Boot 进程 + 一个 SQLite 文件：采集、分析、问答、展示、访客统计全在一个 jar 里。
+一个 Spring Boot 进程 + 一个 SQLite 文件：采集、分析、问答、展示、访客统计全在一个 jar 里。  
 前端是 uni-app（Vue 3 + TS），一套代码出 H5 与微信小程序，构建产物打进 jar 的 `static/`。
 
-线上入口 `https://news.herongcan.icu`（Cloudflare Tunnel），退路 `http://8.136.19.57:8080`。
+线上入口 `https://news.herongcan.icu`（Cloudflare Tunnel），退路 `http://8.136.19.57:8080`。  
 库内存的是财联社全文，**只在内部分享，放公网必须开启鉴权**。
 
-| 想做什么 | 看哪里 |
-|---|---|
-| 本地跑起来、改配置、用页面 | 本文件 |
-| 上线、换机器、日常运维 | [DEPLOY.md](DEPLOY.md) |
+| 想做什么            | 看哪里                                              |
+| --------------- | ------------------------------------------------ |
+| 本地跑起来、改配置、用页面   | 本文件                                              |
+| 上线、换机器、日常运维     | [DEPLOY.md](DEPLOY.md)                           |
 | 云主机备份 / 恢复 / 演练 | [deploy/cloud/README.md](deploy/cloud/README.md) |
-| 判定规则、协议约定、前端细节 | [docs/README.md](docs/README.md) |
+| 判定规则、协议约定、前端细节  | [docs/README.md](docs/README.md)                 |
 
 ---
 
 ## 一、功能
 
-| 能力 | 说明 |
-|---|---|
-| 采集 | 每 90 秒拉一轮电报，`item_id` 唯一索引去重，日增约 400 条 |
-| 列表 | 首屏 10 条，触底翻页，30 秒静默增量（只往头部插，不打断滚动） |
-| 搜索 | 标题 + 正文 LIKE，320ms 防抖，关键词高亮，命中数单独一行 |
+| 能力   | 说明                                                  |
+| ---- | --------------------------------------------------- |
+| 采集   | 每 90 秒拉一轮电报，`item_id` 唯一索引去重，日增约 400 条              |
+| 列表   | 首屏 10 条，触底翻页，30 秒静默增量（只往头部插，不打断滚动）                  |
+| 搜索   | 标题 + 正文 LIKE，320ms 防抖，关键词高亮，命中数单独一行                 |
 | 板块标签 | 商品 → 港股 → 海外 → A股，按标题与正文词表判定，见 `docs/news-board.md` |
-| 单条分析 | 点「分析」调 DeepSeek，返回方向（利好 / 利空 / 中性）、置信度、关联个股、理由 |
-| 自由问答 | 右下角「问」，模型自己查库（最新 / 搜索 / 单条 / 统计四个工具）后作答，带引用可跳转 |
-| 会话历史 | 问答面板右上「历史」，可回放此前提问与回答 |
-| 访客统计 | 今日 / 累计人数、设备与小时分布（`rw` / `ro`）；IP / UA 明细仅 `rw` |
-| 三档账号 | 可写 `rw` / 游客 `guest` / 只读 `ro`，权限矩阵见下 |
-| 双端 | H5 与微信小程序同源；小程序需已备案的 HTTPS 域名，当前只能开发者工具自测 |
+| 单条分析 | 点「分析」调 DeepSeek，返回方向（利好 / 利空 / 中性）、置信度、关联个股、理由      |
+| 自由问答 | 右下角会动的小机器人，模型自己查库（最新 / 搜索 / 单条 / 统计四个工具）后作答，带引用可跳转      |
+| 会话历史 | 问答面板右上「历史」，可回放此前提问与回答                               |
+| 访客统计 | 今日 / 累计人数、设备与小时分布（`rw` / `ro`）；IP / UA 明细仅 `rw`     |
+| 三档账号 | 可写 `rw` / 游客 `guest` / 只读 `ro`，权限矩阵见下               |
+| 双端   | H5 与微信小程序同源；小程序需已备案的 HTTPS 域名，当前只能开发者工具自测           |
 
 ---
 
@@ -43,7 +43,7 @@ cd cls-news
 ./run.sh          # 打开 http://localhost:8080
 ```
 
-`run.sh` 固定 `JAVA_HOME=/opt/homebrew/opt/openjdk`（本机默认 java 是 1.8，Spring Boot 3 需要 17+）。
+`run.sh` 固定 `JAVA_HOME=/opt/homebrew/opt/openjdk`（本机默认 java 是 1.8，Spring Boot 3 需要 17+）。  
 换 JDK：`CLS_JAVA_HOME=/path/to/jdk17 ./run.sh`。
 
 ### 打包成 jar
@@ -63,7 +63,7 @@ cp .env.example .env && vim .env      # 填密码与 key
 docker compose up -d                  # 默认只绑 127.0.0.1:8080
 ```
 
-换端口 / 对外暴露：`HOST_PORT=18080 BIND_ADDR=0.0.0.0 docker compose up -d`
+换端口 / 对外暴露：`HOST_PORT=18080 BIND_ADDR=0.0.0.0 docker compose up -d`  
 （`BIND_ADDR=0.0.0.0` 时 `APP_AUTH` 必须为 `true`）。
 
 ### 前端（可选，只改页面时才需要）
@@ -86,67 +86,67 @@ npm run type-check
 
 ### 采集与存储
 
-| 配置 | 默认 | 说明 |
-|---|---|---|
-| `app.source` | `cls-api` | `mock` = 假数据，断网看界面用 |
-| `app.interval-ms`（`INGEST_INTERVAL_MS`） | `90000` | 服务端抓取间隔，不建议低于 30 秒 |
-| `app.display.fulltext` | `true` | `false` 时接口只返回 60 字摘要 + 原文链接 |
-| `spring.datasource.url`（`DB_PATH`） | `./data/news.db` | 容器里指向 `/app/data/news.db` |
-| `spring.task.scheduling.pool.size` | `4` | 采集 / 分析共用调度池 |
+| 配置                                      | 默认               | 说明                           |
+| --------------------------------------- | ---------------- | ---------------------------- |
+| `app.source`                            | `cls-api`        | `mock` = 假数据，断网看界面用          |
+| `app.interval-ms`（`INGEST_INTERVAL_MS`） | `90000`          | 服务端抓取间隔，不建议低于 30 秒           |
+| `app.display.fulltext`                  | `true`           | `false` 时接口只返回 60 字摘要 + 原文链接 |
+| `spring.datasource.url`（`DB_PATH`）      | `./data/news.db` | 容器里指向 `/app/data/news.db`    |
+| `spring.task.scheduling.pool.size`      | `4`              | 采集 / 分析共用调度池                 |
 
 ### 大模型（单条分析 + 自由问答共用一份 key）
 
-| 配置 | 默认 | 说明 |
-|---|---|---|
-| `app.analysis.enabled` | `true` | 总开关，关闭后手动点击也拒绝，采集照常 |
-| `app.analysis.auto` | `false` | `true` = 抓进来就排队自动分析 |
-| `app.analysis.provider` | `deepseek` | `stub` = 空实现，不花钱 |
-| `app.analysis.daily-cap` | `300` | 全站每日分析次数，超限 429 |
-| `app.analysis.api-key`（`DEEPSEEK_API_KEY`） | 空 | 全站唯一 key；留空则回落环境变量 → `~/.codex/auth.json` |
-| `app.analysis.base-url` | `https://api.deepseek.com` | 换中转站改这里 |
-| `app.analysis.model` | `deepseek-flash` | 另有 `deepseek-v4-pro` |
-| `app.analysis.max-tokens` | `2000` | 推理模型的思考过程也计入，别调小 |
-| `app.analysis.timeout-ms` | `30000` | 单次调用硬超时 |
-| `app.http.timeout-ms` | `12000` | 抓财联社的超时 |
+| 配置                                         | 默认                         | 说明                                        |
+| ------------------------------------------ | -------------------------- | ----------------------------------------- |
+| `app.analysis.enabled`                     | `true`                     | 总开关，关闭后手动点击也拒绝，采集照常                       |
+| `app.analysis.auto`                        | `false`                    | `true` = 抓进来就排队自动分析                       |
+| `app.analysis.provider`                    | `deepseek`                 | `stub` = 空实现，不花钱                          |
+| `app.analysis.daily-cap`                   | `300`                      | 全站每日分析次数，超限 429                           |
+| `app.analysis.api-key`（`DEEPSEEK_API_KEY`） | 空                          | 全站唯一 key；留空则回落环境变量 → `~/.codex/auth.json` |
+| `app.analysis.base-url`                    | `https://api.deepseek.com` | 换中转站改这里                                   |
+| `app.analysis.model`                       | `deepseek-flash`           | 另有 `deepseek-v4-pro`                      |
+| `app.analysis.max-tokens`                  | `2000`                     | 推理模型的思考过程也计入，别调小                          |
+| `app.analysis.timeout-ms`                  | `30000`                    | 单次调用硬超时                                   |
+| `app.http.timeout-ms`                      | `12000`                    | 抓财联社的超时                                   |
 
 ### 自由问答
 
-| 配置 | 默认 | 说明 |
-|---|---|---|
-| `app.agent.enabled`（`APP_AGENT`） | `true` | 问答总开关 |
-| `app.agent.daily-cap`（`APP_AGENT_DAILY_CAP`） | `100` | 全站每日成功回答次数，失败不计数 |
-| `app.agent.guest-daily-cap`（`APP_AGENT_GUEST_CAP`） | `5` | 游客角色额度 |
-| `app.agent.provider`（`APP_AGENT_PROVIDER`） | `deepseek` | 供应商能力组，换渠道只改这一组 |
-| `app.agent.supports-tools`（`APP_AGENT_TOOLS`） | `true` | 不支持 tools 时问答直接 503 |
-| `app.agent.supports-stream`（`APP_AGENT_STREAM`） | `true` | 不支持 SSE 时整包返回 |
-| `app.agent.context-window`（`APP_AGENT_CTX`） | `128000` | 低于 16000 会被夹到 16000 并 WARN |
-| `app.agent.max-tokens-out` | `8000` | 单次输出上限 |
-| `app.agent.timeout-ms` | `60000` | 单次调用超时，SSE 接口整体放宽到 4 倍 |
-| `app.agent.probe-on-start`（`APP_AGENT_PROBE`） | `false` | 启动时真调一次核对 tools 可用性 |
+| 配置                                                 | 默认         | 说明                         |
+| -------------------------------------------------- | ---------- | -------------------------- |
+| `app.agent.enabled`（`APP_AGENT`）                   | `true`     | 问答总开关                      |
+| `app.agent.daily-cap`（`APP_AGENT_DAILY_CAP`）       | `100`      | 全站每日成功回答次数，失败不计数           |
+| `app.agent.guest-daily-cap`（`APP_AGENT_GUEST_CAP`） | `5`        | 游客角色额度                     |
+| `app.agent.provider`（`APP_AGENT_PROVIDER`）         | `deepseek` | 供应商能力组，换渠道只改这一组            |
+| `app.agent.supports-tools`（`APP_AGENT_TOOLS`）      | `true`     | 不支持 tools 时问答直接 503        |
+| `app.agent.supports-stream`（`APP_AGENT_STREAM`）    | `true`     | 不支持 SSE 时整包返回              |
+| `app.agent.context-window`（`APP_AGENT_CTX`）        | `128000`   | 低于 16000 会被夹到 16000 并 WARN |
+| `app.agent.max-tokens-out`                         | `8000`     | 单次输出上限                     |
+| `app.agent.timeout-ms`                             | `60000`    | 单次调用超时，SSE 接口整体放宽到 4 倍     |
+| `app.agent.probe-on-start`（`APP_AGENT_PROBE`）      | `false`    | 启动时真调一次核对 tools 可用性        |
 
 `app.agent.model` / `base-url` / `api-key` 留空即继承 `app.analysis` 同名配置，不要单独配 key。
 
 **key 取值顺序**：启动参数 `--app.analysis.api-key=sk-xxx` → 环境变量 `DEEPSEEK_API_KEY` → `~/.codex/auth.json` 的 `OPENAI_API_KEY`（仅在 `base-url` 指向 DeepSeek 时读）。
 
-**提示词**在 `src/main/resources/prompts/analyze-news.md`，改 `## System` / `## User` 两段后重启生效，无需重编译。
+**提示词**在 `src/main/resources/prompts/analyze-news.md`，改 `## System` / `## User` 两段后重启生效，无需重编译。  
 占位符：`{{publishTime}}` `{{level}}` `{{stocks}}` `{{content}}`。
 
 ### 访问控制
 
-| 配置 | 默认 | 说明 |
-|---|---|---|
-| `app.security.enabled`（`APP_AUTH`） | `true` | 关闭后所有 `/api/**` 免凭证 |
+| 配置                                                                | 默认                | 说明                             |
+| ----------------------------------------------------------------- | ----------------- | ------------------------------ |
+| `app.security.enabled`（`APP_AUTH`）                                | `true`            | 关闭后所有 `/api/**` 免凭证            |
 | `app.security.username` / `password`（`APP_USER` / `APP_PASSWORD`） | `admin` / `admin` | 公网部署必须改密码；密码设成空串 + 开启鉴权 = 启动失败 |
-| `app.security.read-only`（`APP_READONLY`） | 空 | `user:pass,user2:pass2`，只读账号 |
-| `app.security.guest`（`APP_GUEST`） | `guest:guest` | 游客账号，密码公开写在登录页；`0` 额度等于关闭 |
-| `app.security.guest-daily-cap`（`APP_GUEST_DAILY_CAP`） | `10` | 游客每日分析次数，按角色汇总 |
-| `app.security.trust-forwarded-headers`（`APP_TRUST_XFF`） | `false` | 挂反向代理 / 隧道时开，否则访客全算一个 IP |
-| `app.security.token-access-ttl`（`APP_TOKEN_ACCESS_TTL`） | `30m` | access 令牌有效期 |
-| `app.security.token-refresh-ttl`（`APP_TOKEN_REFRESH_TTL`） | `7d` | refresh 有效期，一次性旋转 |
-| `app.security.login-max-fails`（`APP_LOGIN_MAX_FAILS`） | `5` | 连续失败几次锁定 |
-| `app.security.login-lock`（`APP_LOGIN_LOCK`） | `15m` | 锁定时长 |
-| `app.security.login-fail-delay`（`APP_LOGIN_FAIL_DELAY`） | `200ms` | 失败延迟，指数退避 |
-| `app.security.login-max-delay`（`APP_LOGIN_MAX_DELAY`） | `2s` | 延迟上限 |
+| `app.security.read-only`（`APP_READONLY`）                          | 空                 | `user:pass,user2:pass2`，只读账号   |
+| `app.security.guest`（`APP_GUEST`）                                 | `guest:guest`     | 游客账号，密码公开写在登录页；`0` 额度等于关闭      |
+| `app.security.guest-daily-cap`（`APP_GUEST_DAILY_CAP`）             | `10`              | 游客每日分析次数，按角色汇总                 |
+| `app.security.trust-forwarded-headers`（`APP_TRUST_XFF`）           | `false`           | 挂反向代理 / 隧道时开，否则访客全算一个 IP       |
+| `app.security.token-access-ttl`（`APP_TOKEN_ACCESS_TTL`）           | `30m`             | access 令牌有效期                   |
+| `app.security.token-refresh-ttl`（`APP_TOKEN_REFRESH_TTL`）         | `7d`              | refresh 有效期，一次性旋转              |
+| `app.security.login-max-fails`（`APP_LOGIN_MAX_FAILS`）             | `5`               | 连续失败几次锁定                       |
+| `app.security.login-lock`（`APP_LOGIN_LOCK`）                       | `15m`             | 锁定时长                           |
+| `app.security.login-fail-delay`（`APP_LOGIN_FAIL_DELAY`）           | `200ms`           | 失败延迟，指数退避                      |
+| `app.security.login-max-delay`（`APP_LOGIN_MAX_DELAY`）             | `2s`              | 延迟上限                           |
 
 免鉴权路径：`/healthz`、`/`、`/index.html`、`/legacy.html`、`/assets/**`、`/favicon.ico`、`/robots.txt`、`/apple-touch-icon*.png`。
 
@@ -172,34 +172,34 @@ curl -s -X POST -u 1:1 localhost:8080/api/auth/token    # 期望 401
 
 ### 登录
 
-打开页面先出登录层（凭证由页面收集，不打浏览器原生框）。输入账号密码 → `POST /api/auth/token` 换一对令牌，
+打开页面先出登录层（凭证由页面收集，不打浏览器原生框）。输入账号密码 → `POST /api/auth/token` 换一对令牌，  
 之后所有请求带 `Authorization: Bearer`。access 过期会自动用 refresh 续期并重放，登录态与列表位置都保留。
 
 登录页底部写着游客账号 `guest / guest`，可直接体验。改游客账号时同步改 `index.vue` 的 `.gate-guest` 文案。
 
 默认主账号 `admin / admin`，用 `APP_PASSWORD` 覆盖。`APP_AUTH=false` 时不出登录层，顶栏挂「本地模式 · 无鉴权」。
 
-| 账号 | 能力 | 适用 |
-|---|---|---|
-| `rw`（主账号） | 全部功能：分析、问答、访客统计与明细 | 自己 |
-| `guest` | 列表 / 搜索 / 单条分析（10 次/日），无问答、无访客数据 | 演示给外人 |
-| `ro` | 只读：列表 / 搜索 / 聚合访客数，无分析、无问答、无明细 | 朋友 / 面试官 |
+| 账号        | 能力                               | 适用       |
+| --------- | -------------------------------- | -------- |
+| `rw`（主账号） | 全部功能：分析、问答、访客统计与明细               | 自己       |
+| `guest`   | 列表 / 搜索 / 单条分析（10 次/日），无问答、无访客数据 | 演示给外人    |
+| `ro`      | 只读：列表 / 搜索 / 聚合访客数，无分析、无问答、无明细   | 朋友 / 面试官 |
 
 > 自由问答接口是 `POST`，只有 `rw` 能用；`guest` / `ro` 调用会被 403。
 
 ### 页面操作
 
-| 位置 | 操作 |
-|---|---|
-| 顶栏第一行 | 品牌 + 抓取状态点（绿 = 正常）、账号标记、`退出` |
-| 顶栏第二行 | `已收录 N 条`、`今日访客 / 累计`（仅 rw、ro）、`今日调用 N/配额`、上次抓取时间 |
-| 顶栏按钮 | 放大镜 = 搜索浮层、太阳/月亮 = 主题（自动 / 浅 / 深）、`↻` = 立即刷新 |
-| 列表 | 触底加载下一页；每 30 秒静默拉增量；切后台停轮询，回前台补一次 |
-| 单条 | 点「分析」出方向、置信度、关联个股、理由；失败显示重试入口 |
-| 搜索 | 输入即搜（320ms 防抖），`取消` 或桌面端 `Esc` 退出，退出后回到首屏 |
-| 右下角「问」 | 打开问答面板，输入问题回车发送 |
-| 问答面板 | 顶部「历史」看往次提问；回答里的 `[n]` 引用可点击，跳到列表对应条并高亮 |
-| 问答中断 | 会话过期会弹页内浮层（列表不动），重新登录后自动续上 |
+| 位置     | 操作                                                |
+| ------ | ------------------------------------------------- |
+| 顶栏第一行  | 品牌 + 抓取状态点（绿 = 正常）、账号标记、`退出`                      |
+| 顶栏第二行  | `已收录 N 条`、`今日访客 / 累计`（仅 rw、ro）、`今日调用 N/配额`、上次抓取时间 |
+| 顶栏按钮   | 放大镜 = 搜索浮层、太阳/月亮 = 主题（自动 / 浅 / 深）、`↻` = 立即刷新      |
+| 列表     | 触底加载下一页；每 30 秒静默拉增量；切后台停轮询，回前台补一次                 |
+| 单条     | 点「分析」出方向、置信度、关联个股、理由；失败显示重试入口                     |
+| 搜索     | 输入即搜（320ms 防抖），`取消` 或桌面端 `Esc` 退出，退出后回到首屏         |
+| 右下角小机器人 | 点它打开问答面板，输入问题回车发送；气泡提示会定时出现 |
+| 问答面板   | 顶部「历史」看往次提问；回答里的 `[n]` 引用可点击，跳到列表对应条并高亮           |
+| 问答中断   | 会话过期会弹页内浮层（列表不动），重新登录后自动续上                        |
 
 ### 换令牌与命令行访问
 
@@ -224,7 +224,7 @@ curl -H "Authorization: Bearer $TOK" "$H/api/visits/logs?device=wechat"    # wec
 curl -H "Authorization: Bearer $TOK" "$H/api/visits/logs?format=csv" -o visits.csv
 ```
 
-口径：同一 IP 60 秒内只落一行；人数看 `/api/visits` 的 `today` / `total`（按设备标识 + 自然日去重），
+口径：同一 IP 60 秒内只落一行；人数看 `/api/visits` 的 `today` / `total`（按设备标识 + 自然日去重），  
 不要拿明细的 `total` 当人数；`requesterIp` 是本次请求自己的 IP，用于确认 IP 记录是否生效。
 
 ### 手动触发分析
@@ -234,37 +234,37 @@ curl -H "Authorization: Bearer $TOK" -X POST "$H/api/news/1/analyze"
 curl -H "Authorization: Bearer $TOK" -X POST "$H/api/analysis/retry-failed"
 ```
 
-分析结果和新闻同一条记录（`analysis_status` / `analysis_json` / `analyzed_at` / `model`）。
+分析结果和新闻同一条记录（`analysis_status` / `analysis_json` / `analyzed_at` / `model`）。  
 重启不会重算 `done` 的记录；`pending` 会补跑；进程中途被杀留下的 `analyzing` 会在启动时打回 `pending`。
 
 ---
 
 ## 五、接口
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/healthz` | 唯一免鉴权；真读一次库，UP 200 / DOWN 503 |
-| GET | `/api/news?limit=10` | 首屏，按发布时间倒序（`limit` 夹在 1~200） |
-| GET | `/api/news?since=<nextSince>&limit=50` | 增量，返回 id 更大的条目（**id 升序**） |
-| GET | `/api/news?before=<minId>&limit=10` | 向下翻历史，返回 id 更小的条目（倒序） |
-| GET | `/api/news/search?q=关键词&limit=10` | 标题 + 正文 LIKE 搜索 |
-| GET | `/api/news/{id}` | 单条 |
-| POST | `/api/news/{id}/analyze?force=false` | 触发单条分析；`force=true` 仅 `rw` |
-| GET | `/api/analysis/state?ids=1,2,3` | 批量取分析状态 |
-| POST | `/api/analysis/retry-failed` | `failed` 全打回 `pending` |
-| GET | `/api/status` | 抓取状态、总数、分析进度与 token 用量、`role` |
-| POST | `/api/agent/research` | 自由问答，整包返回 |
-| POST | `/api/agent/research/stream` | 自由问答，SSE（`open`/`step`/`reasoning`/`delta`/`done`/`error`） |
-| GET | `/api/agent/threads` | 会话列表 |
-| GET | `/api/agent/threads/{id}` | 单会话回放 |
-| GET | `/api/agent/provider` | 当前供应商能力 |
-| POST | `/api/agent/provider/probe` | 真调一次核对 tools 可用性 |
-| POST | `/api/auth/token` | Basic 账号密码换令牌（全站唯一接受密码的端点） |
-| POST | `/api/auth/refresh` | refresh 换新令牌（旧的在 30 秒宽限内可用） |
-| POST | `/api/auth/logout` | 按 session 作废 |
-| POST | `/api/visit/ping` | 前端进页面调一次，记访客 |
-| GET | `/api/visits` | 访客聚合：今日 / 累计、设备与小时分布、近 N 天 |
-| GET | `/api/visits/logs` | 访客明细，支持 `day` `ip` `device` `format=csv`；游客与只读 403 |
+| 方法   | 路径                                     | 说明                                                         |
+| ---- | -------------------------------------- | ---------------------------------------------------------- |
+| GET  | `/healthz`                             | 唯一免鉴权；真读一次库，UP 200 / DOWN 503                              |
+| GET  | `/api/news?limit=10`                   | 首屏，按发布时间倒序（`limit` 夹在 1~200）                               |
+| GET  | `/api/news?since=<nextSince>&limit=50` | 增量，返回 id 更大的条目（**id 升序**）                                  |
+| GET  | `/api/news?before=<minId>&limit=10`    | 向下翻历史，返回 id 更小的条目（倒序）                                      |
+| GET  | `/api/news/search?q=关键词&limit=10`      | 标题 + 正文 LIKE 搜索                                            |
+| GET  | `/api/news/{id}`                       | 单条                                                         |
+| POST | `/api/news/{id}/analyze?force=false`   | 触发单条分析；`force=true` 仅 `rw`                                 |
+| GET  | `/api/analysis/state?ids=1,2,3`        | 批量取分析状态                                                    |
+| POST | `/api/analysis/retry-failed`           | `failed` 全打回 `pending`                                     |
+| GET  | `/api/status`                          | 抓取状态、总数、分析进度与 token 用量、`role`                              |
+| POST | `/api/agent/research`                  | 自由问答，整包返回                                                  |
+| POST | `/api/agent/research/stream`           | 自由问答，SSE（`open`/`step`/`reasoning`/`delta`/`done`/`error`） |
+| GET  | `/api/agent/threads`                   | 会话列表                                                       |
+| GET  | `/api/agent/threads/{id}`              | 单会话回放                                                      |
+| GET  | `/api/agent/provider`                  | 当前供应商能力                                                    |
+| POST | `/api/agent/provider/probe`            | 真调一次核对 tools 可用性                                           |
+| POST | `/api/auth/token`                      | Basic 账号密码换令牌（全站唯一接受密码的端点）                                 |
+| POST | `/api/auth/refresh`                    | refresh 换新令牌（旧的在 30 秒宽限内可用）                                |
+| POST | `/api/auth/logout`                     | 按 session 作废                                               |
+| POST | `/api/visit/ping`                      | 前端进页面调一次，记访客                                               |
+| GET  | `/api/visits`                          | 访客聚合：今日 / 累计、设备与小时分布、近 N 天                                 |
+| GET  | `/api/visits/logs`                     | 访客明细，支持 `day` `ip` `device` `format=csv`；游客与只读 403         |
 
 `/api/news` 响应里带 `stats`，页面一个请求同时更新列表与状态栏。
 
@@ -284,8 +284,8 @@ GET /api/news?since=X&limit=N
 
 ### 发版
 
-推 `main` 即触发 `.github/workflows/deploy.yml`（也可在 Actions 里手动 Run workflow）：
-runner 上 `./mvnw package` → rsync 上传 → 远端 `docker compose up -d --build` → 轮询 healthz。
+推 `main` 即触发 `.github/workflows/deploy.yml`（也可在 Actions 里手动 Run workflow）：  
+runner 上 `./mvnw package` → rsync 上传 → 远端 `docker compose up -d --build` → 轮询 healthz。  
 `paths-ignore` 里的 `**.md`、`deploy/laptop/**`、`tools/eval/**` 不触发部署。
 
 ### 常用命令
@@ -305,6 +305,7 @@ sudo /opt/cls-news/deploy/cloud/backup.sh
 sudo ./restore.sh <备份文件> --drill                   # 只读演练
 sudo ./restore.sh <备份文件> --yes                     # 真恢复（先另存现库）
 ```
+
 
 备份为 `sqlite3 .backup` + `PRAGMA integrity_check` + gzip，保留 7 天，当前 RPO 24 小时；
 想改小时级只需把 timer 的 `OnCalendar=daily` 改成 `hourly`。

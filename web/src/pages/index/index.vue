@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onAppHide, onAppShow, onPullDownRefresh, onReachBottom } from '@dcloudio/uni-app'
 import NewsItem from '@/components/NewsItem.vue'
 import AgentChat from '@/components/AgentChat.vue'
+import AskBot from '@/components/AskBot.vue'
 import { useNewsFeed } from '@/composables/useNewsFeed'
 import { useAuth } from '@/stores/auth'
 import { useTheme } from '@/stores/theme'
@@ -456,11 +457,8 @@ function dismissNotice(): void {
 
       <view class="more" :class="state" @tap="onMoreTap">{{ moreText }}</view>
 
-      <!-- 自由问答入口：聊天窗口，模型自己查库回答 -->
-      <view class="fab" @tap="chatOpen = true">
-        <text class="fab-dot" />
-        <text>问</text>
-      </view>
+      <!-- 问答入口：会动的小机器人，点开聊天窗口 -->
+      <AskBot :light="theme.resolved === 'light'" @open="chatOpen = true" />
 
       <AgentChat :open="chatOpen" @close="chatOpen = false" @pick="jumpToNews" />
 
@@ -828,30 +826,6 @@ function dismissNotice(): void {
   text-decoration: underline;
   text-underline-offset: 4px;
   cursor: pointer;
-}
-
-.fab {
-  position: fixed;
-  right: 16px;
-  bottom: calc(18px + env(safe-area-inset-bottom));
-  z-index: 8;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--text);
-  background: var(--panel);
-  border: 0.5px solid var(--line-2);
-  border-radius: 20px;
-  padding: 8px 14px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
-  cursor: pointer;
-}
-.fab-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--sec-fg);
 }
 
 .gate {

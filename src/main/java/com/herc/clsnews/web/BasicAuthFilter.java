@@ -85,10 +85,6 @@ public class BasicAuthFilter extends OncePerRequestFilter {
         if (header != null && header.regionMatches(true, 0, "Bearer ", 0, 7)) {
             TokenStore.Principal p = tokens.resolveAccess(header.substring(7).trim());
             if (p != null) {
-                if (!allowed(req, uri, p.role())) {
-                    deny(resp, p.role());
-                    return;
-                }
                 req.setAttribute(ROLE_ATTR, p.role());
                 req.setAttribute(USER_ATTR, p.user());
                 chain.doFilter(req, resp);

@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -43,7 +44,7 @@ public class BasicAuthFilter extends OncePerRequestFilter {
 
     private static final Set<String> GUEST_POST = Set.of("/api/visit/ping");
 
-    private static final String ASSET_PREFIX = "/assets/";
+    private static final List<String> ASSET_PREFIXES = List.of("/assets/", "/static/");
 
     private static final Set<String> BROWSER_PROBES = Set.of(
             "/favicon.ico", "/robots.txt",
@@ -186,7 +187,17 @@ public class BasicAuthFilter extends OncePerRequestFilter {
     }
 
     private boolean isPublicAsset(String uri) {
-        if (!uri.startsWith(ASSET_PREFIX) || looksLikeTraversal(uri)) {
+        if (looksLikeTraversal(uri)) {
+            return false;
+        }
+        boolean underPrefix = false;
+        for (String prefix : ASSET_PREFIXES) {
+            if (uri.startsWith(prefix)) {
+                underPrefix = true;
+                break;
+            }
+        }
+        if (!underPrefix) {
             return false;
         }
         for (int i = 0; i < uri.length(); i++) {

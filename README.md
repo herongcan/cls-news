@@ -148,7 +148,7 @@ npm run type-check
 | `app.security.login-fail-delay`（`APP_LOGIN_FAIL_DELAY`）           | `200ms`           | 失败延迟，指数退避                      |
 | `app.security.login-max-delay`（`APP_LOGIN_MAX_DELAY`）             | `2s`              | 延迟上限                           |
 
-免鉴权路径：`/healthz`、`/`、`/index.html`、`/legacy.html`、`/assets/**`、`/favicon.ico`、`/robots.txt`、`/apple-touch-icon*.png`。
+免鉴权路径：`/healthz`、`/`、`/index.html`、`/legacy.html`、`/assets/**`、`/static/**`、`/favicon.ico`、`/robots.txt`、`/apple-touch-icon*.png`。
 
 ### 启动示例
 

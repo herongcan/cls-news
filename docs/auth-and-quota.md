@@ -22,7 +22,7 @@
 | 页面 | `/`、`/index.html`、`/legacy.html` |
 | 换票端点 | `POST /api/auth/token`、`/api/auth/refresh`、`/api/auth/logout` |
 | 浏览器自取 | `/favicon.ico`、`/robots.txt`、`/apple-touch-icon*.png` |
-| 静态资源 | `/assets/` 下且字符只含 `[A-Za-z0-9._/-]` |
+| 静态资源 | `/assets/` 或 `/static/` 下且字符只含 `[A-Za-z0-9._/-]` |
 
 **路径穿越一律拒**：URI 里出现 `..`、`//`、`;` 就不放行，哪怕它在白名单里。白名单用 `startsWith` 会放行 `/healthz/../api/status`，能不能挡住取决于 Tomcat 的规范化时机 —— 等于把安全交给别人的默认值。
 

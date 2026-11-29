@@ -17,21 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * 「key 全站只有一份」的契约。
- *
- * <p>这些用例全部来自真实故障，不是假想的边界：
- * <ul>
- *   <li>2026-11-28 验收时为了测主线拒答，只给了 {@code --app.agent.api-key}，
- *       结果点「分析」弹「大模型未就绪」—— 主线是好的，分析没有 key；
- *   <li>反向的错法更隐蔽：两处各配一把不同的 key，谁也不会报错，只在某天
- *       「分析能用、主线 401」时才发现。
- * </ul>
- *
- * <p>所以断言的不是"某个方法返回什么"，而是<b>两个消费方看到的是同一个结果</b>：
- * {@code assertSame} 而不是 {@code assertEquals}，因为共用一份的含义就是同一个对象，
- * 不是两个恰好相等的值。
- */
 class LlmKeyTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -42,7 +27,6 @@ class LlmKeyTest {
 
     private String originalHome;
 
-    /** 把 user.home 指到临时目录：auth.json 兜底那条路要可控，不能读开发机上的真文件。 */
     private void useFakeHome() {
         originalHome = System.getProperty("user.home");
         System.setProperty("user.home", home.toString());

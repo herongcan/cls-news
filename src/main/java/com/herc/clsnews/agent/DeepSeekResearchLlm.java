@@ -32,34 +32,17 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
-/**
- * DeepSeek 的 {@link ResearchLlm} 实现：走 {@code POST /chat/completions}，带 tools。
- *
- * <p>与 {@code DeepSeekAgentLlm}（主线）的关键差异，都是 research 的调用形态决定的：
- * <ul>
- *   <li><b>带 tools、不强制 JSON</b>：主线用 {@code response_format=json_object} 逼模型吐固定契约；
- *       research 是自由问答，最终答案是一段自然语言，逼 JSON 反而把它往死里框。
- *       模型自己决定「回答」还是「查工具」，由 {@code finish_reason} 区分。</li>
- *   <li><b>不重试</b>：主线的单次调用值得重试（一次失败 = 白等一轮）。research 是多轮循环，
- *       失败该由 {@code AgentLoop} 决定「中止还是继续」，在这里重试会把一轮的失败
- *       放大成多轮，且和循环的预算逻辑纠缠。</li>
- *   <li><b>消息是累进列表</b>：system → user → assistant(tool_calls) → tool → …，
- *       每一轮都带全历史。这是 function calling 的标准回灌形态。</li>
- * </ul>
- */
 @Component
 public class DeepSeekResearchLlm implements ResearchLlm {
 
     private static final Logger log = LoggerFactory.getLogger(DeepSeekResearchLlm.class);
 
-    /** 探针请求里的最小工具。名称刻意叫 echo：一眼能看出这是连通性探测，不是业务工具。 */
     private static final String PROBE_TOOL = """
             {"type":"function","function":{"name":"echo",
              "description":"把 text 原样返回。仅用于连通性探测。",
              "parameters":{"type":"object","properties":{"text":{"type":"string"}},
              "required":["text"],"additionalProperties":false}}}""";
 
-    /** 探针的响应解析只需要一个 mapper，不必依赖 bean 里那个（静态方法要能单测）。 */
     private static final ObjectMapper PROBE_MAPPER = new ObjectMapper();
 
     private final AppProps props;
@@ -69,7 +52,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
     private final String apiKey;
     private final String baseUrl;
     private final String model;
-    /** 这个渠道能干什么。决定「开不开流」「要不要 stream_options」这类分支 */
     private final ProviderCaps caps;
 
     public DeepSeekResearchLlm(AppProps props, ObjectMapper mapper, LlmKey llmKey) {
@@ -101,18 +83,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
         return chat(messages, tools, chunk -> { });
     }
 
-    /**
-     * 流式版：每一小段正文边到边回调，返回值仍是这一轮的聚合结果。
-     *
-     * <p><b>为什么整轮都开流，而不是只流「收束轮」</b>：收束轮（tools=null）只是
-     * 「轮数用尽」那条路径；实测更多是一两轮就作答（模型拿到材料直接回答），
-     * 那些轮的 round 并不是最后一轮。只在收束轮开流，等于最常见的情况依旧整段弹出。
-     * 每轮都开流，正文增量出现在哪一轮都能立刻到前端。
-     *
-     * <p>工具轮在这里<b>不会</b>产生正文增量（只有 tool_calls 分片），所以不会出现
-     * 「先流一段答案、又跑去查库」的观感 —— 万一模型真的边写边调工具，编排层会用
-     * 随后的 step 事件把草稿清掉（见 AgentChat 的 onStep）。
-     */
     @Override
     public Turn chat(List<Message> messages, JsonNode tools, Consumer<String> onDelta) throws Exception {
         if (apiKey == null) {
@@ -137,7 +107,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
         }
     }
 
-    /** 一次完整的「发请求 → 读流 → 聚合」。 */
     private Turn roundTrip(List<Message> messages, JsonNode tools,
                            Consumer<String> onDelta, boolean withUsage) throws Exception {
         AppProps.Agent cfg = props.getAgent();
@@ -178,12 +147,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
         return readStream(resp.body(), cfg, started, onDelta);
     }
 
-    /**
-     * 非流式响应解析：一次 JSON，{@code choices[0].message} 里就是完整答案。
-     *
-     * <p>正文仍然回调一次 {@code onDelta} —— 前端拿到的帧数从几百变成一帧，
-     * 观感是「啪一下出现」，但至少和流式走同一条渲染路径，不会因为渠道不同分出两套逻辑。
-     */
     private Turn parseWhole(String body, long started, Consumer<String> onDelta) throws Exception {
         JsonNode root = mapper.readTree(body);
         JsonNode usage = root.path("usage");
@@ -216,19 +179,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
         return new Turn(content, calls, in, out, System.currentTimeMillis() - started);
     }
 
-    /**
-     * 逐行读 SSE 并聚合出一轮的结果。
-     *
-     * <p>要拼三样东西：正文（content 是分片）、tool_calls（<b>按 index 分片</b>，
-     * id / name / arguments 分散在多个 chunk 里，arguments 必须按顺序拼接）、usage
-     * （只有 {@code stream_options.include_usage} 打开时，才会在最后补一个只带 usage 的 chunk）。
-     *
-     * <p><b>为什么要有行级 deadline</b>：流式下 {@code HttpRequest.timeout} 只管到响应头，
-     * 拿完 InputStream 之后就没人管了。对端卡住时 readLine 会一直阻塞，把工作线程永久的占住。
-     * 每读一行检查一次总耗时，是最省事又能覆盖「慢速滴流」的做法。
-     * <p>已知局限：对端<b>一个字节都不发</b>时，第一次 readLine 就阻塞，检查不到 ——
-     * 这一层靠连接最终被复位兜底，暂不为它引入独立看门狗线程。
-     */
     private Turn readStream(InputStream raw, AppProps.Agent cfg,
                             long started, Consumer<String> onDelta) throws Exception {
         StringBuilder content = new StringBuilder();
@@ -338,7 +288,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
         return new Turn(content.toString(), calls, in, out, latency);
     }
 
-    /** 错误响应体很小，整读出来拼错误信息。 */
     private String readAll(InputStream raw) {
         try (InputStream in = raw) {
             return new String(in.readNBytes(4096), StandardCharsets.UTF_8);
@@ -357,7 +306,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
         return model;
     }
 
-    /** 最近一次探针结果。没探过就是 {@link ProviderProbe#never()}。 */
     private volatile ProviderProbe lastProbe = ProviderProbe.never();
 
     @Override
@@ -365,13 +313,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
         return lastProbe;
     }
 
-    /**
-     * 真调一次模型核对 function calling 是否可用。约 1 分钱，只在显式触发时跑。
-     *
-     * <p>请求刻意做得最小：一个 {@code echo} 工具、一句「调用它」、{@code max_tokens=64}。
-     * 目的是验证<b>协议层</b>（这个渠道收不收 {@code tools}、会不会回 {@code tool_calls}），
-     * 不是验证模型聪不聪明 —— 所以不能拿真实业务工具来探，否则一次探针要几百 token。
-     */
     @Override
     public ProviderProbe probeTools() {
         if (apiKey == null) {
@@ -423,14 +364,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
         }
     }
 
-    /**
-     * 把一次探针响应翻译成结论。抽出来是为了能单测 —— 真正的网络调用不该进单测。
-     *
-     * <p><b>为什么 400 也可能是「探针成功」</b>：对端如果明确拒绝 {@code tools} 字段，
-     * 说明请求发出去了、也被理解了，只是这个渠道没这个能力 —— 那正是我们要的答案，
-     * 结论是 {@code toolsSupported=false}，而不是「探针失败」。
-     * 区分依据是错误体里有没有 tools / function 字样：有 ⇒ 能力问题；没有 ⇒ 鉴权/参数/网络问题。
-     */
     static ProviderProbe interpret(int status, String body, long latency, String model) {
         String text = body == null ? "" : body;
         if (status == 200) {
@@ -458,10 +391,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
         return ProviderProbe.failed(model, latency, "HTTP " + status + "：" + clip(text, 200));
     }
 
-    /**
-     * 启动探针。默认关（{@code app.agent.probe-on-start}）——
-     * 启动链路上不该有「看网络脸色」的步骤，而且省钱。换渠道时临时打开一次。
-     */
     @EventListener(ApplicationReadyEvent.class)
     public void probeOnStartup() {
         if (!props.getAgent().isProbeOnStart()) {
@@ -477,12 +406,6 @@ public class DeepSeekResearchLlm implements ResearchLlm {
 
     // ---------------------------------------------------------------- 内部
 
-    /**
-     * 拼请求体。
-     *
-     * @param withUsage 是否要求对端在流末尾补一个只带 usage 的 chunk。正常为 true；
-     *                  只有 provider 明确拒绝 {@code stream_options} 时才会退成 false
-     */
     private String buildPayload(AppProps.Agent cfg, List<Message> messages,
                                 JsonNode tools, boolean withUsage) throws Exception {
         ObjectNode body = mapper.createObjectNode();

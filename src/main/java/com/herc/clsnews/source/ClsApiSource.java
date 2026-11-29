@@ -25,18 +25,6 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
-/**
- * 财联社电报接口。
- *
- * 实测（2026-11）三条硬事实，改代码前先看：
- *  1. rn 最大 50，传 100 会返回空数组；
- *  2. last_time / last_id / id 等游标参数全部被服务端忽略，永远只给「最新 50 条」，
- *     所以去重必须在本地做（item_id 唯一索引），不能指望服务端增量；
- *  3. 签名 = md5( sha1( 按 key 排序后的 queryString ) )，sign 不参与签名计算。
- *
- * 因为拿不到历史分页，首屏条数是「随着运行时间自然累积」的，
- * 页面标题里会如实显示当前已收录多少条。
- */
 @Component
 @ConditionalOnProperty(name = "app.source", havingValue = "cls-api", matchIfMissing = true)
 public class ClsApiSource implements NewsSource {
@@ -145,7 +133,6 @@ public class ClsApiSource implements NewsSource {
                 stocks(n.path("stock_list")));
     }
 
-    /** stock_list 是来源自带的关联股票，正好可以喂给后面的分析环节，省一次识别。 */
     private String stocks(JsonNode list) {
         if (!list.isArray() || list.isEmpty()) {
             return "[]";

@@ -26,23 +26,6 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
-/**
- * DeepSeek 实现。开了 {@code app.analysis.provider=deepseek} 才会创建。
- *
- * 三件事是这个类唯一值得看的地方：
- * <ol>
- *   <li><b>提示词不在代码里</b>：从 prompts/analyze-news.md 读，改完重启即可，不用重新编译。</li>
- *   <li><b>模型输出不能直接信</b>：sentiment 只认三个值，confidence 越界就夹住，
- *       code 按市场白名单校验（认不出的丢掉代码、保留名称）。
- *       这里<b>不再</b>把低置信度降级成 neutral —— 那条规则和提示词里的同款互相强化，
- *       实测让 60% 的结论退化成「信息不足」。</li>
- *   <li><b>失败要能看懂</b>：401/402/429 各自给出人话解释，而不是丢一个 JSON 原文让人猜。</li>
- * </ol>
- *
- * key 的取值顺序：app.analysis.api-key → 环境变量 DEEPSEEK_API_KEY → ~/.codex/auth.json。
- * 第三顺位是为了「换令牌只改一个文件」这个习惯 —— 前提是 base-url 指向 deepseek，
- * 避免误把其他厂商的 key 发过去。
- */
 @Component
 @ConditionalOnProperty(prefix = "app.analysis", name = "provider", havingValue = "deepseek")
 public class DeepSeekAnalyzer implements Analyzer {
@@ -53,13 +36,11 @@ public class DeepSeekAnalyzer implements Analyzer {
     private static final Set<String> DIRECTIONS = Set.of("bullish", "neutral", "bearish");
     private static final int MAX_ATTEMPTS = 2;
 
-    /** 三市场的代码形态。认不出的一律丢弃代码、保留名称，不丢整条记录。 */
     private static final Pattern CN_CODE = Pattern.compile("^(sh|sz|bj)\\d{6}$");
     private static final Pattern HK_CODE = Pattern.compile("^hk\\d{4,5}$");
     private static final Pattern HK_BARE = Pattern.compile("^\\d{4,5}$");
     private static final Pattern US_CODE = Pattern.compile("^[A-Z]{1,5}(\\.[A-Z]{1,2})?$");
 
-    /** 模型自造的代码占位词。库里实测出现过「未标注」×4、OX、87、15、03、02。 */
     private static final Set<String> CODE_NOISE = Set.of("未标注", "未标", "未知", "无", "-", "null");
 
     private final AppProps props;
@@ -89,8 +70,8 @@ public class DeepSeekAnalyzer implements Analyzer {
         // 结果是容器反复重启、连新闻都看不了 —— 而采集才是这个工具的本体，分析只是增强。
         // 快速失败在这里是错的：一行日志比一个起不来的服务有用得多。
         //
-        // key 不在本类解析：LlmKey 启动时已经解析过一次，和「今日主线」拿到的是同一个结果。
-        // 各解析一次的老写法会让"只配了 agent 那份"变成"主线好、分析没 key"，而两处代码看起来都对。
+        // key 不在本类解析：LlmKey 启动时已经解析过一次，和自由问答拿到的是同一个结果。
+        // 各解析一次的老写法会让"只配了 agent 那份"变成"问答好、分析没 key"，而两处代码看起来都对。
         LlmCredential.Resolved resolved = llmKey.forBaseUrl(cfg.getBaseUrl());
         String key = resolved == null ? null : resolved.value();
         this.keySource = resolved == null ? "未配置" : resolved.source();
@@ -216,7 +197,6 @@ public class DeepSeekAnalyzer implements Analyzer {
         return r;
     }
 
-    /** 模型偶尔会包一层 ```json，去掉；正常情况原样返回。 */
     private String stripFence(String s) {
         String t = s.trim();
         if (t.startsWith("```")) {
@@ -310,7 +290,6 @@ public class DeepSeekAnalyzer implements Analyzer {
         return new AnalysisResult(sentiment, confidence, summary, inference, sectors, stocks, model);
     }
 
-    /** 板块/市场标签 → 标准三值；认不出返回空串，由调用方决定回退。 */
     private String marketOf(String raw, String code) {
         String m = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
         if (m.contains("港股") || m.contains("香港") || m.equals("hk")) {
@@ -332,10 +311,6 @@ public class DeepSeekAnalyzer implements Analyzer {
         return "";
     }
 
-    /**
-     * 按市场校验代码格式，认不出就返回空串（保留名称，不丢整条）。
-     * 库里实测有 9 条脏代码：「未标注」×4、OX、87、15、03、02 —— 全是模型自造的占位。
-     */
     private String canonicalCode(String market, String raw) {
         if (raw == null) {
             return "";
@@ -378,7 +353,6 @@ public class DeepSeekAnalyzer implements Analyzer {
         };
     }
 
-    /** 来源 stock_list 里的 名称 → 代码，用于纠正模型编造的代码。 */
     private Map<String, String> sourceCodes(String stocksJson) {
         if (stocksJson == null || stocksJson.isBlank() || "[]".equals(stocksJson)) {
             return Map.of();
@@ -416,13 +390,11 @@ public class DeepSeekAnalyzer implements Analyzer {
         return props.getAnalysis().getModel();
     }
 
-    /** key 没配好时这里返回 false，/api/status 能直接看出来。 */
     @Override
     public boolean ready() {
         return apiKey != null;
     }
 
-    /** 给 /api/status 用：一共调了多少次、烧了多少 token。 */
     @Override
     public String usage() {
         return "calls=" + calls.get() + " tokens=" + (tokensIn.get() + tokensOut.get());

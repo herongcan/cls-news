@@ -16,22 +16,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * 三档角色的权限矩阵，以及「什么凭证能进哪条路径」。
- *
- * <p>这套规则散在一个 {@code allowed()} 方法里，改一行就可能让游客看到全站 IP、
- * 或者让只读账号点掉一次模型调用。CI 里的冒烟只覆盖了其中三条（guest 看访客 403 等），
- * 剩下的组合没有任何东西在看着。
- *
- * <p>为什么直接驱动 Filter 而不起 MockMvc：这里要断言的是**过滤器自己的判断**，
- * 包括「401 绝对不能带 WWW-Authenticate」这种响应头级别的行为。
- *
- * <p>2026-11-22 起角色用例全部改走 Bearer：Basic 已经不允许直连业务接口，
- * 继续用它来测角色矩阵，测的就是一条真实客户端不会走的路径。
- */
 class AuthMatrixTest {
 
-    /** 令牌落库后，这个用例也需要一个真实（临时）库，键与生产同源 */
     @TempDir
     Path dir;
 
@@ -51,7 +37,6 @@ class AuthMatrixTest {
         filter = new BasicAuthFilter(props, tokens);
     }
 
-    /** 一次请求的结果：是否被放行、状态码、有没有发 challenge、响应体。 */
     private record Result(boolean passed, int status, String challenge, String body) {
         boolean denied(int expected) {
             return !passed && status == expected;
@@ -62,10 +47,6 @@ class AuthMatrixTest {
         return run(new MockHttpServletRequest(method, uri));
     }
 
-    /**
-     * @param token 直接塞一个 Bearer；{@code null} 表示不带凭证
-     * @param force 给 analyze 用的 query 参数（MockHttpServletRequest 不会自己解析 query string）
-     */
     private Result callWithToken(String method, String uri, String token, String force) throws Exception {
         MockHttpServletRequest req = new MockHttpServletRequest(method, uri);
         if (token != null) {
@@ -77,7 +58,6 @@ class AuthMatrixTest {
         return run(req);
     }
 
-    /** 显式用 Basic 头，用于验证「它现在只对换令牌有意义」。 */
     private Result callWithBasic(String method, String uri, String credentials) throws Exception {
         MockHttpServletRequest req = new MockHttpServletRequest(method, uri);
         req.addHeader("Authorization",
@@ -176,8 +156,12 @@ class AuthMatrixTest {
         assertThat(callWithToken("GET", "/api/visits", guest, null).denied(403))
                 .as("访客数字是站主的运营数据，与演示无关").isTrue();
         assertThat(callWithToken("GET", "/api/visits/logs", guest, null).denied(403)).isTrue();
-        assertThat(callWithToken("POST", "/api/agent/research", guest, null).denied(403))
-                .as("自由问答一次多轮工具调用，比单条分析贵一个数量级，游客不开放").isTrue();
+        assertThat(callWithToken("POST", "/api/agent/research", guest, null).passed())
+                .as("问答对游客开放，额度由 agent.guest-daily-cap 单独限制").isTrue();
+        assertThat(callWithToken("POST", "/api/agent/research/stream", guest, null).passed())
+                .as("流式与整包是同一条能力的两种返回").isTrue();
+        assertThat(callWithToken("POST", "/api/agent/provider/probe", guest, null).denied(403))
+                .as("探针会真的打一次上游，按次计费，只给运维").isTrue();
         assertThat(callWithToken("POST", "/api/news/1/analyze", guest, "true").denied(403))
                 .as("force 会无视新鲜度保护再花一次钱，只给运维").isTrue();
         assertThat(callWithToken("POST", "/api/news/1", guest, null).denied(403))

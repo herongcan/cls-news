@@ -17,13 +17,6 @@ import java.time.ZoneId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * 日配额。两层上限（全站 daily-cap + 游客独立额度）必须都判：
- * 只判角色额度，游客能突破全站上限把钱烧光；只判全站，一个游客就能吃掉所有人的份额。
- *
- * <p>按「调用次数」而不是「分析过的行数」计：同一行可以被重算多次，
- * 按行数计永远撞不到上限，而钱是一次一次花的。
- */
 class QuotaTest {
 
     @TempDir
@@ -111,7 +104,6 @@ class QuotaTest {
         assertThat(service.usedToday("guest")).isEqualTo(1);
     }
 
-    /** 只用来满足构造参数：这些用例只关心计数，不会真的调模型。 */
     private static final class StubAnalyzer implements Analyzer {
         @Override
         public AnalysisResult analyze(News news) {

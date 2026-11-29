@@ -36,7 +36,6 @@ import java.util.Map;
 @RequestMapping("/api")
 public class NewsController {
 
-    /** 明细接口的时间格式。cn 使用者看「2026-11-13 11:02:33」比看 epoch 直观。 */
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final NewsStore store;
@@ -61,20 +60,6 @@ public class NewsController {
         this.mapper = mapper;
     }
 
-    /**
-     * 列表接口。三种用法：
-     *   GET /api/news                      首屏，按发布时间倒序，默认 10 条
-     *   GET /api/news?since=12345          增量，返回 id 更大的条目（升序），一次最多 limit 条
-     *   GET /api/news?before=12345         向下翻历史，返回 id 更小的条目（倒序）
-     *
-     * <p>since 与 before 互斥，同时给时 since 优先 —— 增量永远比翻历史更紧急。
-     *
-     * <p><b>游标契约</b>：响应里的 {@code nextSince} 是「这次真的交付出去的最后一条 id」，
-     * 前端只能拿它推进游标；{@code hasMore} 表示游标之后还有积压，需要继续追。
-     * 只在 {@code nextSince} 上推进是这套契约的全部要害 —— 换成「全局最大 id」就会
-     * 在积压超过一页时把没交付的条目直接跳过（见 {@link com.herc.clsnews.store.NewsStore#since}）。
-     * {@code maxId} 仍然返回，但只是为了兼容还没升级的老客户端，前端不再用它推进游标。
-     */
     @GetMapping("/news")
     public Map<String, Object> news(@RequestParam(defaultValue = "10") int limit,
                                     @RequestParam(defaultValue = "0") long since,
@@ -116,13 +101,6 @@ public class NewsController {
         return body;
     }
 
-    /**
-     * 关键词搜索。参数与返回结构刻意和 {@code /api/news} 对齐（items / hasMore / maxId），
-     * 前端复用同一套渲染和翻页代码。
-     *
-     * <p>{@code /news/search} 不会被 {@code /news/{id}} 抢走：Spring 路径匹配里字面量
-     * 优先级高于模板变量。
-     */
     @GetMapping("/news/search")
     public Map<String, Object> search(@RequestParam(name = "q", required = false) String q,
                                       @RequestParam(defaultValue = "10") int limit,
@@ -159,10 +137,6 @@ public class NewsController {
         return body;
     }
 
-    /**
-     * 把用户输入编成 LIKE 模式。实现与转义的坑见 {@link LikePattern} ——
-     * 抽出去只是为了让测试能直接断言「搜 100% 不会命中 100 元」。
-     */
     private static String likePattern(String raw) {
         return LikePattern.of(raw);
     }
@@ -174,15 +148,6 @@ public class NewsController {
                 .orElseGet(() -> ResponseEntity.status(404).body(Map.of("error", "id 不存在")));
     }
 
-    /**
-     * 手动触发单条分析 —— 这是现在唯一会真的调用大模型的入口。
-     *
-     * <p>返回完整 NewsView 而不只是分析结果：前端拿到直接整块替换那一行的分析区，
-     * 不用再发一次请求、也不用在前端拼一份平行的数据结构。
-     *
-     * @param force true = 无视「结果还新鲜」的保护强制重算。界面上没有这个入口，
-     *              只留给运维手工调（改完 prompt 或换模型后重算某一条）
-     */
     @PostMapping("/news/{id}/analyze")
     public ResponseEntity<?> analyze(@PathVariable long id,
                                      @RequestParam(defaultValue = "false") boolean force,
@@ -204,13 +169,6 @@ public class NewsController {
         }
     }
 
-    /**
-     * 批量取一组 id 的分析状态，给页面「同步已展示条目」用。
-     *
-     * <p>为什么需要它：列表轮询只拉 since=最大 id 的**新**条目，永远不会重看已经渲染出来的行。
-     * 10 个人共用一个账号时，同事分析了第 120 条，你屏幕上的第 120 条会一直空着 ——
-     * 看起来像「他那边能分析，我这边不行」。
-     */
     @GetMapping("/analysis/state")
     public Map<String, Object> analysisState(@RequestParam String ids, HttpServletRequest req) {
         List<Long> parsed = new ArrayList<>();
@@ -247,7 +205,6 @@ public class NewsController {
         return body;
     }
 
-    /** 把所有 failed 打回 pending 重跑。改完 max-tokens 或换 key 之后调用一次即可。 */
     @PostMapping("/analysis/retry-failed")
     public Map<String, Object> retryFailed() {
         int n = store.requeueFailed();
@@ -257,13 +214,6 @@ public class NewsController {
                         : "当前是手动模式，这些条目已重新变为可点击「分析」的状态");
     }
 
-    /**
-     * 运行状态。额外带一个 {@code role} 字段：前端靠它决定要不要显示「分析」这类写操作。
-     *
-     * <p>为什么不单独开 /api/whoami：页面启动本来就要打一次这个接口（判断有没有开鉴权），
-     * 多一个字段比多一次往返划算。没开鉴权时没有角色属性，按 rw 处理 —— 那种状态下
-     * 本来就没有保护，报 ro 只会让页面莫名其妙藏掉按钮。
-     */
     @GetMapping("/status")
     public Map<String, Object> status(HttpServletRequest req) {
         String role = roleOf(req);
@@ -272,13 +222,6 @@ public class NewsController {
         return body;
     }
 
-    /**
-     * 访客统计（聚合）。页面顶栏只用 today/total 两个数，其余给运维排查用。
-     *
-     * <p>这里只出聚合结果，<b>不含 IP、不含 UA</b> —— 明细在 {@link #visitLogs}，
-     * 单独一个路径，因为它的受众和用途完全不同：这个接口是页面首屏顺带取的，
-     * 那个是人为发起的排查动作。
-     */
     @GetMapping("/visits")
     public Map<String, Object> visitStats(@RequestParam(defaultValue = "7") int days) {
         String today = LocalDate.now(ZoneId.systemDefault()).toString();
@@ -295,27 +238,6 @@ public class NewsController {
         return body;
     }
 
-    /**
-     * 访客明细，给 curl 排查用。
-     *
-     * <pre>
-     * 今天最新 50 条：  curl -u admin:xxx 'http://IP:8080/api/visits/logs'
-     * 指定日期：        curl -u ... 'http://IP:8080/api/visits/logs?day=2026-11-12'
-     * 查某个人：        curl -u ... 'http://IP:8080/api/visits/logs?ip=114.247.'
-     * 只看微信进来的：  curl -u ... 'http://IP:8080/api/visits/logs?device=wechat'
-     * 导出 CSV：        curl -u ... 'http://IP:8080/api/visits/logs?format=csv' -o visits.csv
-     * </pre>
-     *
-     * <p><b>为什么可以在这里返回 IP</b>：这个路径在 {@code /api/**} 后面，需要 Basic 凭证，
-     * 和 {@code /api/visits} 一样。区别是它把「谁能看到同事的 IP」这件事摆到了明面上 ——
-     * 当前密码是十几个人共用的，任何拿到密码的人都能看到全部明细。
-     * 对自用小工具来说这是可接受的取舍（换成每人一个账号成本远大于收益），
-     * 但要清楚：<b>这个接口不能开给外部，也不能在没有 HTTPS 的情况下用</b>。
-     *
-     * <p><b>为什么默认只查一天</b>：没有 {@code day} 的查询要走全表扫。明细表 90 天清理，
-     * 日增几百行，现在扫全表也就几万行不出事；但接口的形状决定了以后能怎么用，
-     * 默认值给成「今天」比「全部」更难变成慢查询。
-     */
     @GetMapping("/visits/logs")
     public ResponseEntity<?> visitLogs(@RequestParam(required = false) String day,
                                        @RequestParam(defaultValue = "50") int limit,
@@ -364,7 +286,6 @@ public class NewsController {
         return ResponseEntity.ok(body);
     }
 
-    /** 明细行转成对外结构。time 是给人看的，ts 是给脚本算的，两个都给。 */
     private static Map<String, Object> logView(AccessLogStore.LogRow r) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", r.id());
@@ -382,11 +303,6 @@ public class NewsController {
         return m;
     }
 
-    /**
-     * 拼 CSV。字段一律加引号并转义内部引号 —— UA 里带逗号和双引号是常态
-     * （{@code Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) ...}），
-     * 不转义的话列会整体错位，比没有 CSV 更糟。
-     */
     private static String toCsv(List<AccessLogStore.LogRow> rows) {
         StringBuilder sb = new StringBuilder("id,time,ip,vid,device,os,browser,path,referer,ua\n");
         for (AccessLogStore.LogRow r : rows) {
@@ -414,8 +330,6 @@ public class NewsController {
         return sb.append('"');
     }
 
-
-    /** 角色与额度口径收在 {@link Roles}，和自由问答接口共用同一份实现。 */
     private String roleOf(HttpServletRequest req) {
         return Roles.of(req);
     }
@@ -424,7 +338,6 @@ public class NewsController {
         return Roles.capOf(role, props);
     }
 
-    /** 展示用的上限数字。无独立上限时要落到全局值，不能把 null 丢给前端。 */
     private int capFor(String role) {
         Integer c = capOf(role);
         return c == null ? analysis.dailyCap() : c;
@@ -495,12 +408,6 @@ public class NewsController {
                 n.url(), stocks(n.stocksJson()), analysis, n.analysisStatus(), board);
     }
 
-    /**
-     * 从已存的分析结果里取各标的的市场，供 {@link NewsBoard#overlay} 覆盖规则判断。
-     *
-     * <p>只取 {@code market}，不看 {@code sectors}：板块名是自由文本（「算力」「机器人」），
-     * 没有稳定的到市场的映射，拿它猜归属等于把模型的措辞当枚举用。
-     */
     private List<String> markets(JsonNode analysis) {
         if (analysis == null) {
             return List.of();

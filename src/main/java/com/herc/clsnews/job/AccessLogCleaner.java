@@ -8,16 +8,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 
-/**
- * 访问明细的保留期清理。
- *
- * <p>不清理的话这张表只增不减：按每天十几个访客算一年也有几千行，不算大，
- * 但"永久保留每个人的 IP 和浏览时间"本身是个需要理由的事 —— 没有理由，
- * 就设一个明确的期限。90 天足够覆盖"最近三个月谁在用"这类排查，再往前也没有意义。
- *
- * <p>04:40 是有意错开 03:30 的数据库备份：清理和备份同时跑会争同一个写锁，
- * 而备份失败比清理失败严重得多（Deleting 几行 vs 没有备份）。
- */
 @Component
 public class AccessLogCleaner {
 

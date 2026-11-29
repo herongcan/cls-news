@@ -14,17 +14,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * 令牌落库后的行为。
- *
- * <p>这套用例的起点是一个真实故障：原来令牌存在内存里，服务一重启（改配置、部署、
- * 容器滚动更新都算）全站掉线，用户侧看到的是「刷着刷着突然要重新登录」。
- * 第一个用例就是把这个场景钉死 —— 换一个 TokenStore 实例（= 进程重启，内存全丢）
- * 之后，重启前签发的令牌必须照样能用。
- *
- * <p>其余几条覆盖旋转、多标签宽限、登出隔离、过期与「原文不落库」。
- * 这些都是改一行 SQL 就可能悄悄坏掉、而界面上不会立刻报错的地方。
- */
 class TokenStoreTest {
 
     @TempDir

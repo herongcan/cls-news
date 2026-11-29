@@ -15,24 +15,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
-/**
- * 自由提问的编排：模型自己决定「查什么、查几次」，最后给一段带引用的回答。
- *
- * <p>骨架是「多轮循环」——模型决定要不要查、查什么、查几轮，而不是一次性喂完材料
- * 等一段结论。所以这里没有缓存 / 增量：「同一水位线已经算过」对自由文本不成立，
- * 同一个问题问两次就该答两次。
- *
- * <h2>循环的安全网（三层，缺一不可）</h2>
- * <ol>
- *   <li><b>轮数上限</b>：最多 {@value #MAX_TOOL_ROUNDS} 轮工具调用。探针实测一次工具调用
- *       约几百 token、1 秒级，3 轮足够覆盖「追溯对比」这类真实需求，再多就是失控。</li>
- *   <li><b>无进展检测</b>：模型连续两轮「没调工具、也没给正文」，说明它卡住了，
- *       再喂一轮也只会烧 token，直接中止。</li>
- *   <li><b>引用白名单</b>：模型只能引用工具<b>真的返回过</b>的 id。它查了「英伟达」，
- *       就能引用那批结果里的 id；引用一个它没查到的 id，会被剥掉 ——
- *       {@link ResearchAnswer#extract} 是这道「防编造」的闸。</li>
- * </ol>
- */
 @Service
 public class AgentResearchService {
 
@@ -42,36 +24,17 @@ public class AgentResearchService {
     private static final DateTimeFormatter ID_STAMP =
             DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss").withZone(ZONE);
 
-    /** 最多几轮工具调用。3 轮：覆盖「追溯对比」够了，再多是失控。 */
     static final int MAX_TOOL_ROUNDS = 3;
 
-    /** 问题长度上限。自由提问的检索决策由模型做，给它 500 字足够，再长是粘贴全文。 */
     static final int MAX_QUESTION = 500;
 
-    /**
-     * 轮数用尽时的收束指令。
-     *
-     * <p><b>为什么必须有这句</b>：2026-11-28 实测，3 轮工具用完后模型仍会继续要工具
-     * （「英伟达最近怎么了」连查 3 轮、第 4 轮还想查），而我们只读它的 {@code content}——
-     * 空正文 ⇒ 判「没能给出有依据的回答」。用户看到的是「拒答」，其实它查到的材料
-     * 已经够写两段话了。把工具从选项里拿掉、再说一句「直接作答」，这一轮就一定会落在正文上。
-     */
     static final String FORCE_ANSWER = """
             （检索预算已用尽。请只根据上面已经查到的电报内容，直接回答用户的问题，
             不要再调用任何工具。没查到的部分就明说没有，不要编。）""";
 
-    /** 收束那一轮仍然空手时的第二次、也是最后一次逼问。措辞更强硬：只要正文。 */
     static final String FORCE_ANSWER_HARD =
             "请直接输出回答正文。不要调用工具，不要解释你要做什么，不要复述任务。";
 
-    /**
-     * 系统提示词。核心是三条纪律，每条都对应一个真实翻车形态：
-     * <ul>
-     *   <li><b>只答库里有的</b> —— 模型会拿训练记忆编「我记得英伟达那天…」</li>
-     *   <li><b>引用必须来自工具返回</b> —— 模型会编一个看似合理的 {@code [[id]]}</li>
-     *   <li><b>查不到就明说</b> —— 模型搜 0 条时倾向于硬编一个答案</li>
-     * </ul>
-     */
     static final String SYSTEM = """
             你是「实时资讯助手」，只根据数据库里检索到的财联社电报回答问题。
 
@@ -93,12 +56,6 @@ public class AgentResearchService {
     private final ToolRegistry tools;
     private final AppProps props;
     private final ObjectMapper mapper;
-    /**
-     * 供应商能力。构造时算一次：它是静态配置，不该每次提问都重新解释一遍 yml。
-     *
-     * <p>不注入成 bean，是因为它只有这一处消费 —— 为一个 record 加一层装配，
-     * 换来的只是多一个要维护的构造参数。
-     */
     private final ProviderCaps caps;
 
     public AgentResearchService(AgentRunStore runs, ResearchLlm llm, ToolRegistry tools,
@@ -119,47 +76,24 @@ public class AgentResearchService {
         }
     }
 
-    /** 供应商能力，给 {@code /api/agent/provider} 用。 */
     public ProviderCaps caps() {
         return caps;
     }
 
-    /** 实际在跑的模型名。health 里要显示它 —— 「线上到底跑的哪个模型」不能靠猜。 */
     public String modelName() {
         return llm.modelName();
     }
 
-    /**
-     * 上一次渠道探针结果。0 成本，GET 可以反复打。
-     *
-     * <p>实现不支持探针时也返回 {@link ProviderProbe#never()}，界面显示「还没探测过」，
-     * 而不是空对象 —— 空对象会让人以为探过了但没结论。
-     */
     public ProviderProbe lastProbe() {
         ProviderProbe p = llm.lastProbe();
         return p == null ? ProviderProbe.never() : p;
     }
 
-    /**
-     * 真调一次模型核对 function calling 是否可用。<b>花约 1 分钱，只能显式触发。</b>
-     *
-     * <p>触发入口在 {@code POST /api/agent/provider/probe}，且限可写角色 ——
-     * 这是一个"花钱的按钮"，不该让游客或只读账号点。
-     */
     public ProviderProbe probeTools() {
         ProviderProbe p = llm.probeTools();
         return p == null ? ProviderProbe.never() : p;
     }
 
-    /**
-     * 一次自由提问。
-     *
-     * @param question 用户问题
-     * @param threadId 会话 id；为空表示开一个新会话（返回值里会给新的）
-     * @param actor    谁问的，记账用
-     * @param actorCap 该角色的独立日额度，null = 只受全站上限约束
-     * @param sink     过程推送口（SSE 用），可为 {@link Proc#NOOP}
-     */
     public Result ask(String question, String threadId, String actor, Integer actorCap, Proc.Sink sink) {
         AppProps.Agent cfg = props.getAgent();
         if (!cfg.isEnabled()) {
@@ -315,17 +249,10 @@ public class AgentResearchService {
 
     // ---------------------------------------------------------------- 内部
 
-    /** key 配好了才为 true。给流式接口开流前判用 —— 没配就该 503，不该开流再报错。 */
     public boolean llmReady() {
         return llm.ready();
     }
 
-    /**
-     * 开流前的门：开关 + 供应商能力 + 配额。不取数、0 token，毫秒级。
-     *
-     * <p>和 {@link #ask} 头部的检查同义，只是不真跑 —— SSE 一旦开流响应头就 200 了，
-     * 之后想报「没额度」只能塞事件里。所以这里先拦一道。
-     */
     public void preflight(String actor, Integer actorCap) {
         AppProps.Agent cfg = props.getAgent();
         if (!cfg.isEnabled()) {
@@ -338,7 +265,6 @@ public class AgentResearchService {
         checkQuota(cfg, actor, actorCap);
     }
 
-    /** 从工具结果里收集所有新闻 id，扩进引用白名单。 */
     private void collectIds(String result, Set<Long> allowed) {
         if (result == null) {
             return;
@@ -380,28 +306,11 @@ public class AgentResearchService {
                 + Integer.toHexString(ThreadLocalRandom.current().nextInt(0x10000));
     }
 
-    /**
-     * 新会话 id。前缀 {@code t_} 与 run 的 {@code r_} 区分开，日志里一眼能看出是哪个层级。
-     */
     private static String newThreadId() {
         return "t_" + ID_STAMP.format(Instant.now()) + "_"
                 + Integer.toHexString(ThreadLocalRandom.current().nextInt(0x10000));
     }
 
-    /**
-     * 一次 research 的结果。
-     *
-     * @param runId     run id
-     * @param threadId  会话 id。前端必须存下来，下一次追问带回去 —— 不带就是新会话
-     * @param status    succeeded
-     * @param answer    最终回答（自然语言 + 引用）
-     * @param rounds    实际执行的工具调用轮数
-     * @param tokensIn  累计输入 token
-     * @param tokensOut 累计输出 token
-     * @param generatedAt 生成时间，epoch 秒
-     * @param model     模型自报名
-     * @param steps     过程步骤
-     */
     public record Result(String runId, String threadId, String status, ResearchAnswer answer,
                          int rounds, int tokensIn, int tokensOut, long generatedAt, String model,
                          List<Step> steps) {

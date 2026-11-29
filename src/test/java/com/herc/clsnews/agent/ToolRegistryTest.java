@@ -17,16 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * 四个工具的 schema 与执行。
- *
- * <p>要钉死两件事：
- * <ol>
- *   <li>schema 与 MCP 同名同参数（{@code latest_news/search_news/get_news/news_stats}），
- *       且 {@code search_news} 的 {@code q}、{@code get_news} 的 {@code id} 标了 required</li>
- *   <li>执行真的打库：search 命中、get_news 命中/不命中、stats 计数</li>
- * </ol>
- */
 class ToolRegistryTest {
 
     @TempDir

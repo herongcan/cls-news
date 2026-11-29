@@ -15,36 +15,15 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Step 2 的工具注册表：4 个只读工具，schema 与 {@code tools/mcp/cls-mcp.mjs} 同名同参数。
- *
- * <p><b>为什么与 MCP 保持一致</b>：同一个「查新闻」的能力，不能有 Java 版一套名字、
- * MCP 版另一套名字。工具名是模型学到的动作标签 —— 名字分裂，模型就得在两种语境里
- * 各自学一遍，还容易出现「Java 里叫 search_news、外部 Agent 里叫 search」这种
- * 排查时对不上号的混乱。同 schema 还有一个实际好处：哪天想让外部 Codex 和内部
- * research 共享同一份工具文档，直接对着 MCP 那份抄就行。
- *
- * <p><b>为什么只有读、没有写</b>：工具结果会原样进模型上下文，模型一积极就能
- * 把「分析」「删除」这类写操作打到 daily-cap 上。这里与 MCP 的白名单是同一道门 ——
- * 只读，是 research 不失控的第一道保证。
- *
- * <p><b>输出截断</b>：单次工具返回的字符要封顶。一条正文 2000 字、一次 30 条就是
- * 6 万字，会把真正有用的对话挤没。这里复用 MCP 的两条口径：单条正文 600 字、
- * 单次总长 8000 字（按整条裁剪，不切半句）。
- */
 @Component
 public class ToolRegistry {
 
-    /** 单次工具返回的字符上限。超了从尾部按整条截断并注明，别让模型以为读到的是全部。 */
     static final int MAX_CHARS = 8000;
 
-    /** 单条正文的展示上限。 */
     static final int TEXT_CHARS = 600;
 
-    /** 检索 / 列表的默认条数。 */
     static final int DEFAULT_LIMIT = 8;
 
-    /** 检索 / 列表的条数上限。 */
     static final int MAX_LIMIT = 30;
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
@@ -59,7 +38,6 @@ public class ToolRegistry {
         this.mapper = mapper;
     }
 
-    /** 工具的 OpenAI function-calling 定义，拼进请求体的 {@code tools} 数组。 */
     public JsonNode toolsSchema() {
         ArrayNode arr = mapper.createArrayNode();
         arr.add(fn("latest_news", "取财联社最新电报（按发布时间倒序）。用于回答「最近有什么消息 / 今天有什么大事」。",
@@ -79,13 +57,6 @@ public class ToolRegistry {
         return arr;
     }
 
-    /**
-     * 执行一次工具调用，返回给模型看的文本。
-     *
-     * @return 工具结果文本。工具未命中时返回「没有匹配」而不是抛错 ——
-     *         那是一个合法的检索结果，模型该据此换关键词，而不是当成故障重试
-     * @throws IllegalStateException 参数非法或未知工具。这类是代码/模型错误，往上抛交给编排层
-     */
     public String execute(String name, String argumentsJson) {
         JsonNode args;
         try {
@@ -170,7 +141,6 @@ public class ToolRegistry {
         return String.join("\n", lines);
     }
 
-    /** 拼多条，按整条裁剪而不是按字符切 —— 按字符切会把最后一条切成残句。 */
     private String joinNews(List<News> items) {
         StringBuilder out = new StringBuilder();
         for (News n : items) {

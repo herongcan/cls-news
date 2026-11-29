@@ -9,13 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * 供应商能力声明的解释逻辑。
- *
- * <p>这里只测「配置 → 能力对象」这一段，不碰网络。探针的响应判定见
- * {@link ProviderProbeTest} —— 两者分开测，是因为它们出错的方向不同：
- * 这一段错了会让功能整体不可用，那一段错了只是把结论读反。
- */
 class ProviderCapsTest {
 
     @Test

@@ -13,16 +13,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * {@code /api/news} 的游标契约。
- *
- * <p>线上真实踩过的缺陷：响应里 {@code maxId} 用的是**全局**最大 id，而一次最多只返回
- * {@code limit} 条。前端把它当游标之后，停机/锁屏回来积压超过一页时，游标直接推到最末尾，
- * 没拿到的那一段永远不会再被拉 —— 症状是「少了几条，手动刷新才回来」。
- *
- * <p>现在的契约是：{@code nextSince} = 这次真的交付出去的最后一条，{@code hasMore} =
- * 后面还有没有积压。这里把「截断」「追平」「空页」三种情况都钉死。
- */
 class NewsApiCursorTest {
 
     @TempDir

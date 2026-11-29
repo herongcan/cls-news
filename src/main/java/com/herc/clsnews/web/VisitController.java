@@ -15,21 +15,12 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Map;
 
-/**
- * 访客上报。
- *
- * <p>只有拿到有效凭证的前端才会调它，扫描器过不了鉴权，一个字节都写不进来。
- * 不能改成统计 {@code GET /}：页面为了移动端能弹登录框是免鉴权的，扫描器会被当成访客。
- *
- * <p>放在 {@code /api/**} 下是刻意的：不用往白名单里加东西，鉴权默认生效。
- */
 @RestController
 @RequestMapping("/api/visit")
 public class VisitController {
 
     private static final Logger log = LoggerFactory.getLogger(VisitController.class);
 
-    /** 请求体。前端不带也能工作，vid 只是让人数更准一点。 */
     public record PingBody(String vid) {
     }
 
@@ -43,12 +34,6 @@ public class VisitController {
         this.props = props;
     }
 
-    /**
-     * 记一次访问。由前端在 {@code start()} 里调一次，不阻塞首屏、失败不重试。
-     *
-     * <p>返回永远 200：统计是附带功能，它的失败不该让前端弹错误提示。
-     * 但失败必须留日志，否则「数字一直不涨」会变成一个查不出的问题。
-     */
     @PostMapping("/ping")
     public Map<String, Object> ping(HttpServletRequest req,
                                     @RequestBody(required = false) PingBody body) {

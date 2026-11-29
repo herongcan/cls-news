@@ -10,17 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * 会话记忆的压缩规则测试。
- *
- * <p>要钉死两件事：
- * <ol>
- *   <li><b>指代需要的三样信息不能丢</b>：问过什么、结论是什么、引了哪几条。
- *       少任何一样，「那第二条呢」就答不对。</li>
- *   <li><b>长度有硬上限</b>：30 轮和 300 轮压出来的记忆必须同一个量级 ——
- *       这条是 Step 3 的验收项，不能靠"应该不会太长"。</li>
- * </ol>
- */
 class ThreadMemoryTest {
 
     private static ThreadMemory.Turn turn(String q, String a, Long... refs) {

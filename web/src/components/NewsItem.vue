@@ -8,7 +8,6 @@ const props = defineProps<{
   keyword: string
   canAnalyze: boolean
   analyzing: boolean
-  /** 从主线浮层点引用跳过来时短暂高亮这一条，否则用户不知道该看哪一行 */
   highlight?: boolean
 }>()
 
@@ -40,12 +39,6 @@ const actionLabel = computed(() => {
   return '分析'
 })
 
-/**
- * 标签的悬停说明。
- *
- * <p>文案刻意写成「别按 A 股逻辑推」而不是「港股新闻」：这个 App 的读者默认用 A 股框架
- * 读每一条，标签存在的意义就是提醒换框架，而不是做分类展示。
- */
 const boardTip = computed(() => {
   switch (props.item.board) {
     case '港股':
@@ -59,7 +52,6 @@ const boardTip = computed(() => {
   }
 })
 
-/** H5 直接开行情页；小程序没有浏览器，退化成复制代码 */
 function openQuote(code?: string): void {
   const url = quoteUrl(code)
   if (!url || !code) return
@@ -71,15 +63,6 @@ function openQuote(code?: string): void {
   // #endif
 }
 
-/**
- * 点正文打开财联社原文。
- *
- * <p>这条跳转是旧页面本来的行为（整段正文包在 {@code <a href>} 里），uni 版重写时
- * 只搬了股票 chip 的行情跳转，把正文链接整个漏了 —— 表现就是「点了没反应」。
- *
- * <p>小程序里不能直接开外链：需要 web-view 组件，而 web-view 又要求业务域名备案
- * （这个域名还没备案）。所以退化成复制链接，至少能让人自己粘到浏览器。
- */
 function openSource(): void {
   const url = props.item.url
   if (!url) return
@@ -165,11 +148,6 @@ function openSource(): void {
   padding: 14px 0;
   border-bottom: 0.5px solid var(--line);
 }
-/*
- * 从主线浮层点引用跳过来时的高亮：左侧一道竖线 + 极淡底色。
- * 用 animation 而不是 class 切换，是为了让它自己消失 —— 用户滚走之后
- * 一条一直发光的行会让人以为是未读。
- */
 .item.flash {
   animation: flash 1.6s ease-out;
   border-left: 2px solid var(--amber);
@@ -234,11 +212,6 @@ function openSource(): void {
   border-color: var(--amber-line);
 }
 
-/*
- * 市场标签。和 A/B 徽标同一套几何（10px / 无底 / 细边框），只在「有没有框」上做层级：
- * 有框 = 这条不是 A 股、要换框架读；无框（A股）= 默认语境，不抢注意力。
- * 不用彩色 —— 这一列已经有一个琥珀色徽标了，再加四种颜色会把时间列变成彩虹。
- */
 .bd {
   font-size: 10px;
   line-height: 1.4;
@@ -265,7 +238,6 @@ function openSource(): void {
   white-space: pre-wrap;
   word-break: break-word;
 }
-/* 有原文链接时给一点可点的暗示。移动端没有 hover，靠点下去的回弹区分 */
 .txt.src {
   cursor: pointer;
 }

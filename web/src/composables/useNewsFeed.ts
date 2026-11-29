@@ -7,32 +7,14 @@ import { useAuth } from '@/stores/auth'
 const PAGE = 10
 const POLL_INTERVAL = 3000
 const POLL_MAX = 20
-/** 列表静默增量：30 秒拉一次新条目。采集端 90 秒一轮，比它快一档才能做到「几乎实时」 */
 const REFRESH_MS = 30000
-/** 增量一次取多少条。后端也按这个上限截断，所以「积压超过一页」是常态，不是异常 */
 const REFRESH_LIMIT = 50
-/**
- * 一轮增量最多追几次。
- *
- * 积压（停机、锁屏、批量补数据）超过一页时，靠 `hasMore` 继续追同一个游标，
- * 直到后端说没有了。设上限是为了不让一个坏掉的 hasMore 把网络打成死循环；
- * 追不完不要紧 —— 游标停在真正交付到的位置，下一轮 30 秒接着追。
- */
 const REFRESH_ROUNDS = 5
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export type FeedState = 'loading' | 'idle' | 'more' | 'end' | 'err' | 'empty'
 
-/**
- * 列表的全部状态机。
- *
- * 两处容易写错的地方，跟原来手写页面时踩的坑一样：
- *   1. 搜索词连打时响应会乱序回来。用一个自增的 requestSeq 当哨兵，
- *      只认最后一次请求的结果，否则「搜 A 又搜 B」最后可能停在 A 的结果上。
- *   2. 翻页是游标式（before=当前最后一条 id），不是 pageNo。
- *      所以搜索和列表可以共用同一套翻页逻辑，只要把请求换成 search 即可。
- */
 export function useNewsFeed() {
   const items = ref<NewsItem[]>([])
   const stats = ref<Stats | null>(null)
@@ -41,36 +23,15 @@ export function useNewsFeed() {
   const loadingMore = ref(false)
   const hasMore = ref(true)
   const error = ref('')
-  /** 分析触发失败之类的临时提示，与列表加载失败区分开 */
   const notice = ref('')
   const analyzing = ref<number[]>([])
-  /**
-   * 增量游标 = 后端交付过的最后一条 id（响应里的 `nextSince`）。
-   *
-   * 以前这里存的是全局最大 id，配合「一次只取 50 条」，停机或锁屏回来积压超过 50 条时
-   * 游标会直接跳到最末尾，中间那批永远不会再被拉到 —— 表现为「少了几条，手动刷新才回来」。
-   * 现在只推进到真正拿到的位置，没拿到就不动。
-   */
   const nextSince = ref(0)
-  /** 搜索命中总数；列表模式下恒为 0，不显示 */
   const matched = ref(0)
   let requestSeq = 0
   let timer: ReturnType<typeof setInterval> | null = null
   let visible = true
-  /** 增量请求是否在飞（见 pullNewer 里的说明） */
   let pulling = false
 
-  /**
-   * 翻页游标，必须是**独立状态**，不能从列表末尾推导。
-   *
-   * <p>从末尾推导时，任何「往列表里插一条不属于这一页的新闻」都会把游标一起带偏：
-   * 点引用跳转要把正文补进列表（见 reveal），补的往往是几小时前那条，
-   * id 比当前末尾还小，游标跟着变小之后，`before=` 会从更旧的位置重新拉，
-   * 中间那一段就永远加载不到了。
-   *
-   * <p>只在 reload / loadMore 真正交付后推进：游标记录的是「已经连续拿到哪里」，
-   * 不是「列表里最小的 id」。
-   */
   const cursor = ref(0)
 
   const state = computed<FeedState>(() => {
@@ -156,15 +117,6 @@ export function useNewsFeed() {
     await reload()
   }
 
-  /**
-   * 让某一条出现在列表里：已在就直接用，不在就单独补进来。
-   *
-   * <p>为什么不是「翻页找到它」：引用可能指向八小时前的一条，按游标翻页要找十几次，
-   * 每次都是一整个网络往返；按 id 取一条只要一次。
-   *
-   * <p>补进来的这条**不参与游标**（见 cursor 的注释），否则点一次引用
-   * 就等于把翻页位置往回退了一屏，中间那批新闻会静默丢掉。
-   */
   async function reveal(id: number): Promise<'here' | 'added' | 'missing'> {
     // 搜索状态下列表只剩命中项。引用的语义是「这条在信息流里的位置」，
     // 所以先退出搜索再定位；留在搜索里补一条不匹配关键词的条目，看起来像搜错了。
@@ -186,21 +138,6 @@ export function useNewsFeed() {
     }
   }
 
-  /**
-   * 静默增量：把 since 之后的新条目插到列表头部。
-   *
-   * 为什么不是简单重跑 reload：重跑会把用户已经滚动翻到第 5 页的列表整体替换掉，
-   * 屏幕会跳回顶部。只往前插，翻页游标和滚动位置都不受影响。
-   *
-   * 三段容易写错的逻辑，都是真的踩过：
-   *   1. **游标只能推到 `nextSince`**（后端交付到的最后一条），不能推到全局 maxId。
-   *      maxId 意味着「没拿到的那部分也算看过了」，积压超过一页时会静默丢条目。
-   *   2. **`hasMore` 要追**。后端一次最多 50 条，锁屏两分钟就有两轮采集（最多 100 条），
-   *      只取一次等于丢掉后半段。追的时候用同一个游标往后走，追不完下一轮接着追。
-   *   3. **顺序要反转**。后端按 id 升序返回（旧的在前），列表是新的在上，
-   *      直接 concat 会让同一批里更早发布的那条显示在上面。批量小的时候看不出来，
-   *      补一批 30 条就很明显。
-   */
   async function pullNewer(silent = true): Promise<void> {
     // 搜索模式下不插队：插进来的新条目不属于这次搜索，会让人以为关键词匹配错了
     if (keyword.value || loading.value || loadingMore.value) return
@@ -256,7 +193,6 @@ export function useNewsFeed() {
     }
   }
 
-  /** 页面挂载时启动定时器；切到后台不轮询，回来立刻补一次 */
   function start(): void {
     stop()
     timer = setInterval(() => {
@@ -312,7 +248,6 @@ export function useNewsFeed() {
     }
   }
 
-  /** 后端可能异步分析（queued），轮询到出结论或超时为止，别让人对着「分析中」干等 */
   async function poll(id: number): Promise<void> {
     for (let i = 0; i < POLL_MAX; i++) {
       await sleep(POLL_INTERVAL)

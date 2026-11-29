@@ -4,10 +4,6 @@ export type ThemeMode = 'auto' | 'light' | 'dark'
 
 const KEY = 'cls.theme'
 
-/**
- * 三态主题：自动 / 浅色 / 深色。存的是用户的选择，auto 在渲染时才解析成系统值，
- * 这样系统主题变了不用重新读写存储。
- */
 export const useTheme = defineStore('theme', {
   state: () => ({
     mode: 'auto' as ThemeMode,
@@ -27,7 +23,6 @@ export const useTheme = defineStore('theme', {
         const saved = uni.getStorageSync(KEY)
         if (saved === 'auto' || saved === 'light' || saved === 'dark') this.mode = saved
       } catch (e) {
-        /* 无痕模式读不到存储，按 auto 走 */
       }
       this.watchSystem()
     },
@@ -42,7 +37,6 @@ export const useTheme = defineStore('theme', {
         })
         return
       } catch (e) {
-        /* 老浏览器没有 matchMedia，保持默认深色 */
       }
       // #endif
 
@@ -50,7 +44,6 @@ export const useTheme = defineStore('theme', {
       try {
         this.systemDark = uni.getSystemInfoSync().theme !== 'light'
       } catch (e) {
-        /* 拿不到就按深色 */
       }
       // #endif
     },
@@ -62,7 +55,6 @@ export const useTheme = defineStore('theme', {
       try {
         uni.setStorageSync(KEY, next)
       } catch (e) {
-        /* 存不了就只在本次会话生效 */
       }
     }
   }

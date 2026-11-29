@@ -156,8 +156,12 @@ class AuthMatrixTest {
         assertThat(callWithToken("GET", "/api/visits", guest, null).denied(403))
                 .as("访客数字是站主的运营数据，与演示无关").isTrue();
         assertThat(callWithToken("GET", "/api/visits/logs", guest, null).denied(403)).isTrue();
-        assertThat(callWithToken("POST", "/api/agent/research", guest, null).denied(403))
-                .as("自由问答一次多轮工具调用，比单条分析贵一个数量级，游客不开放").isTrue();
+        assertThat(callWithToken("POST", "/api/agent/research", guest, null).passed())
+                .as("问答对游客开放，额度由 agent.guest-daily-cap 单独限制").isTrue();
+        assertThat(callWithToken("POST", "/api/agent/research/stream", guest, null).passed())
+                .as("流式与整包是同一条能力的两种返回").isTrue();
+        assertThat(callWithToken("POST", "/api/agent/provider/probe", guest, null).denied(403))
+                .as("探针会真的打一次上游，按次计费，只给运维").isTrue();
         assertThat(callWithToken("POST", "/api/news/1/analyze", guest, "true").denied(403))
                 .as("force 会无视新鲜度保护再花一次钱，只给运维").isTrue();
         assertThat(callWithToken("POST", "/api/news/1", guest, null).denied(403))

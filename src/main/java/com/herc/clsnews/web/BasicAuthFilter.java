@@ -42,7 +42,8 @@ public class BasicAuthFilter extends OncePerRequestFilter {
 
     private static final Pattern ANALYZE_PATH = Pattern.compile("^/api/news/\\d+/analyze$");
 
-    private static final Set<String> GUEST_POST = Set.of("/api/visit/ping");
+    private static final Set<String> GUEST_POST = Set.of(
+            "/api/visit/ping", "/api/agent/research", "/api/agent/research/stream");
 
     private static final List<String> ASSET_PREFIXES = List.of("/assets/", "/static/");
 
@@ -85,6 +86,10 @@ public class BasicAuthFilter extends OncePerRequestFilter {
         if (header != null && header.regionMatches(true, 0, "Bearer ", 0, 7)) {
             TokenStore.Principal p = tokens.resolveAccess(header.substring(7).trim());
             if (p != null) {
+                if (!allowed(req, uri, p.role())) {
+                    deny(resp, p.role());
+                    return;
+                }
                 req.setAttribute(ROLE_ATTR, p.role());
                 req.setAttribute(USER_ATTR, p.user());
                 chain.doFilter(req, resp);
@@ -173,7 +178,7 @@ public class BasicAuthFilter extends OncePerRequestFilter {
         resp.setStatus(HttpServletResponse.SC_FORBIDDEN);
         resp.setContentType("text/plain;charset=UTF-8");
         String msg = ROLE_GUEST.equals(role)
-                ? "游客账号只能看新闻和点「分析」，访客数据与运维操作不可用"
+                ? "游客账号只能看新闻、点「分析」和提问，访客数据与运维操作不可用"
                 : "该账号为只读账号，不能执行这个操作";
         resp.getWriter().write(msg);
     }

@@ -57,7 +57,7 @@ public class AgentController {
         String threadId = body == null ? null : body.threadId();
         try {
             AgentResearchService.Result r = research.ask(question, threadId, actorOf(req, role),
-                    Roles.capOf(role, props), Proc.NOOP);
+                    Roles.agentCapOf(role, props), Proc.NOOP);
             return ResponseEntity.ok(viewResearch(r));
         } catch (AgentException e) {
             return error(e);
@@ -71,7 +71,7 @@ public class AgentController {
         String question = body == null ? null : body.question();
         String threadId = body == null ? null : body.threadId();
         String actor = actorOf(req, role);
-        Integer cap = Roles.capOf(role, props);
+        Integer cap = Roles.agentCapOf(role, props);
 
         try {
             if (!research.llmReady()) {

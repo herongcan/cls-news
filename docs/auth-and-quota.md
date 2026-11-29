@@ -31,12 +31,13 @@
 | 角色 | 含义 | 读 | 写 |
 |---|---|---|---|
 | `rw` | 可写账号（站主） | 全部 | 全部 |
-| `guest` | 游客（密码写在登录页上） | 除 `/api/visits`、`/api/visits/logs` 外全部 | `POST /api/visit/ping`；`POST /api/news/{id}/analyze`（且 `force≠true`）；**不含** `/api/agent/research` |
+| `guest` | 游客（密码写在登录页上） | 除 `/api/visits`、`/api/visits/logs` 外全部 | `POST /api/visit/ping`；`POST /api/news/{id}/analyze`（且 `force≠true`）；`POST /api/agent/research`、`/api/agent/research/stream` |
 | `ro` | 只读账号 | 除 `/api/visits/logs` 外全部 | 只有 `POST /api/visit/ping` |
 
 几点容易搞错：
 
 - `guest` 能点单条分析，但**不能** `force=true` 强制重算 —— 重算绕过缓存、等于凭空多花钱。
+- `guest` 能问答，但**不能**打 `POST /api/agent/provider/probe`：探针会真的请求一次上游、按次计费，只给运维。
 - `guest` 看不到访客统计，是因为那是站主的运营数据，与演示无关。
 - `ro` 能读 `/api/agent/threads`（纯读、0 token），但发起问答会 `403`：只读账号的定义就是不产生花费。
 - `guest` 的额度闸不在过滤器里。过滤器只回答「这个角色能不能碰这条路径」，真正的钱闸在 `AnalysisService` / `AgentResearchService` 的配额检查。
@@ -48,7 +49,7 @@
 | 单条分析（全站） | `app.analysis.daily-cap` | 300 | 当日 `analysis_call` 行数（`NewsStore.countCallsSince`） |
 | 单条分析（游客） | `app.security.guest-daily-cap` | 10 | 同上，按 actor 再过滤一次；`0` 等于关闭游客分析 |
 | 自由问答（全站） | `app.agent.daily-cap` | 100 | 当日 `agent_run` 中 `succeeded` 的行数 |
-| 自由问答（游客） | `app.agent.guest-daily-cap` | 5 | 同上，按 actor 过滤（当前游客根本调不到 research） |
+| 自由问答（游客） | `app.agent.guest-daily-cap` | 5 | 同上，按 actor 过滤；`0` 等于关闭游客问答 |
 
 - 超限返回 `429 CAPPED`，文案区分「全站上限」与「本账号上限」——游客看到「已达上限 300 条」会以为系统坏了。
 - 问答只数 `succeeded`：失败、拒答、缓存命中都不产生新行，天然不扣次数。

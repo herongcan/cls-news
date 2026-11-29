@@ -7,13 +7,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * 全站唯一的那把模型 key：启动时解析一次，单条分析与今日主线共用同一个结果。
+ * 全站唯一的那把模型 key：启动时解析一次，单条分析与自由问答共用同一个结果。
  *
- * <p><b>为什么必须只解析一次</b>：{@code DeepSeekAnalyzer} 和 {@code DeepSeekAgentLlm}
+ * <p><b>为什么必须只解析一次</b>：{@code DeepSeekAnalyzer} 和自由问答的 {@code DeepSeekResearchLlm}
  * 原本各调一次 {@link LlmCredential#find}，各自传自己的配置项。于是同一把 key 有了两个入口，
  * 而两种错法长得完全不一样：
  * <ul>
- *   <li>只配 {@code app.agent.api-key} → 主线好、单条分析拿到 null，点「分析」直接跳出
+ *   <li>只配 {@code app.agent.api-key} → 问答好、单条分析拿到 null，点「分析」直接跳出
  *       「大模型未就绪」；</li>
  *   <li>只配 {@code app.analysis.api-key} → 两处都好。</li>
  * </ul>
@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
  * <p><b>{@code app.agent.api-key} 没有直接删掉</b>：它是已经写在部署脚本和 .env 里的字段，
  * 直接让 Spring 忽略等于"线上突然说没 key"，而那时人正在看页面、不会去看启动日志。
  * 保留为迁移别名 —— 只配它仍然能用，同时打一条 WARN 让人挪走；两处都配且不一致时
- * 以 analysis 为准并告警。静默分叉是这里最贵的错：它会表现成「分析能用、主线 401」，
+ * 以 analysis 为准并告警。静默分叉是这里最贵的错：它会表现成「分析能用、问答 401」，
  * 而两份代码看起来都对。
  */
 @Component
@@ -44,10 +44,10 @@ public class LlmKey {
 
         if (anaKey.isBlank() && !agentKey.isBlank()) {
             log.warn("app.agent.api-key 已废弃：key 现在全站共用一份，请挪到 app.analysis.api-key。"
-                    + "本次仍按旧字段生效 —— 但下次换 key 时只改 analysis，主线会跟着一起变，这是预期行为");
+                    + "本次仍按旧字段生效 —— 但下次换 key 时只改 analysis，问答会跟着一起变，这是预期行为");
         } else if (!anaKey.isBlank() && !agentKey.isBlank() && !anaKey.equals(agentKey)) {
             log.warn("app.analysis.api-key 与 app.agent.api-key 不一致（{} vs {}）：只保留 analysis 那份，"
-                            + "agent 那份被忽略。两把 key 并存会造出「分析能用、主线 401」这种两边看起来都对的问题",
+                            + "agent 那份被忽略。两把 key 并存会造出「分析能用、问答 401」这种两边看起来都对的问题",
                     LlmCredential.mask(anaKey), LlmCredential.mask(agentKey));
         }
 
@@ -58,13 +58,13 @@ public class LlmKey {
         if (resolved == null) {
             // provider=stub 时根本不会发请求，缺 key 不是故障，不该用 ERROR 吓人
             if ("deepseek".equalsIgnoreCase(ana.getProvider())) {
-                log.error("模型 key 未配置（单条分析与今日主线都不可用，采集照常）：{}",
+                log.error("模型 key 未配置（单条分析与自由问答都不可用，采集照常）：{}",
                         LlmCredential.hint().lines().findFirst().orElse(""));
             } else {
                 log.info("provider={} 不需要 key，跳过", ana.getProvider());
             }
         } else {
-            log.info("模型 key 就绪：{}（来自 {}），单条分析与今日主线共用",
+            log.info("模型 key 就绪：{}（来自 {}），单条分析与自由问答共用",
                     LlmCredential.mask(resolved.value()), resolved.source());
         }
     }

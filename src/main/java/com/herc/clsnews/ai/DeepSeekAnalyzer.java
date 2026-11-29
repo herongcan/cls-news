@@ -89,8 +89,8 @@ public class DeepSeekAnalyzer implements Analyzer {
         // 结果是容器反复重启、连新闻都看不了 —— 而采集才是这个工具的本体，分析只是增强。
         // 快速失败在这里是错的：一行日志比一个起不来的服务有用得多。
         //
-        // key 不在本类解析：LlmKey 启动时已经解析过一次，和「今日主线」拿到的是同一个结果。
-        // 各解析一次的老写法会让"只配了 agent 那份"变成"主线好、分析没 key"，而两处代码看起来都对。
+        // key 不在本类解析：LlmKey 启动时已经解析过一次，和自由问答拿到的是同一个结果。
+        // 各解析一次的老写法会让"只配了 agent 那份"变成"问答好、分析没 key"，而两处代码看起来都对。
         LlmCredential.Resolved resolved = llmKey.forBaseUrl(cfg.getBaseUrl());
         String key = resolved == null ? null : resolved.value();
         this.keySource = resolved == null ? "未配置" : resolved.source();

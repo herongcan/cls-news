@@ -139,7 +139,7 @@ public class AnalysisService {
             // 这句话会原样铺在页面上给同事看（前端把 503 的 message 当提示条），
             // 所以不写 DEEPSEEK_API_KEY、app.analysis.enabled 这类运维词 —— 看到它们的人
             // 既改不了配置也不知道该找谁。排障信息在启动日志（LlmKey 那两行）与
-            // /api/agent/health 的 problems 里，那里才是该看的地方；code=NOT_READY 留给脚本判断。
+            // /api/agent/provider 的能力声明里，那里才是该看的地方；code=NOT_READY 留给脚本判断。
             throw new AnalysisException(503, "NOT_READY", "分析功能暂不可用，稍后再试");
         }
 

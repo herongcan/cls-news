@@ -38,8 +38,8 @@ public class AppProps {
     public Security getSecurity() { return security; }
 
     /**
-     * 「今日主线」这类批量分析任务的参数。与 {@link Analysis} 分开，因为它们约束的东西不同：
-     * 单条分析防的是"一条条点太多"，主线防的是"一次点下去烧掉一万 token"。
+     * 自由问答（research）的参数。与 {@link Analysis} 分开，因为它们约束的东西不同：
+     * 单条分析防的是"一条条点太多"，问答防的是"一次多轮工具调用把上下文撑爆"。
      *
      * <p>供应商相关的三项（model / base-url / api-key）留空就继承 {@link Analysis} ——
      * 同一家供应商没必要配两遍，换中转站时也不用记着改两处。
@@ -51,18 +51,16 @@ public class AppProps {
         /** 总开关。false 时所有 /api/agent/* 返回 503，不影响单条分析 */
         private boolean enabled = true;
         /**
-         * 每天最多生成几次主线，按「成功的 run 行数」计。
+         * 每天最多问答几次，按「成功的 run 行数」计。
          *
-         * <p>为什么可以比单条分析的额度小这么多：一次主线约 1 万 token，
-         * 相当于 20 次单条分析的花费。100 次/天是"随便点也不会失控"的量级。
+         * <p>一次问答是多轮工具调用，输入比单条分析大一个数量级。100 次/天是
+         * "随便问也不会失控"的量级，真按量算还远没到。
          */
         private int dailyCap = 100;
         /** 游客每天能生成几次。单价高，额度就要比 guest-daily-cap（10）保守 */
         private int guestDailyCap = 5;
-        /** 输入 token 硬闸，覆盖 {@link com.herc.clsnews.agent.Packer#MAX_TOKENS_IN} */
-        private int maxTokensIn = 30_000;
         /**
-         * 输出上限。<b>不是 3–5 条主线需要多少，而是推理模型会把额度花在思考上。</b>
+         * 输出上限。<b>不是一段回答需要多少，而是推理模型会把额度花在思考上。</b>
          *
          * <p>实测（2026-11-27 真模型验收，138 条候选 / 1.1 万输入 token）：
          * <ul>
@@ -76,25 +74,6 @@ public class AppProps {
         private int maxTokensOut = 8_000;
         /** 比单条分析长：输入一万 token 的 prefill 本身就要几秒 */
         private int timeoutMs = 60_000;
-        /**
-         * running 行多久算僵尸。
-         *
-         * <p>必须明显大于 {@link #timeoutMs}：进程还活着、只是模型慢，这行就不该被抢走。
-         * 给 180 秒 = 60 秒超时的三倍，覆盖"重试一次 + 落库"的余量。
-         *
-         * <p>真实需要它的场景：容器在生成途中被 kill（滚动更新、OOM），running 行留在库里。
-         * 启动时的 resetStuck 能清掉大部分，但清不掉"另一个实例还活着"的那种 —— 那是 BUSY，
-         * 不是僵尸，两者要靠时间戳区分。
-         */
-        private int staleSeconds = 180;
-        /**
-         * 发现别人正在生成时，最多等多久（毫秒）。
-         *
-         * <p>正常情况下同进程的并发已被 SingleFlight 合并，走到这里只可能是另一个实例在跑。
-         * 等一等比直接 503 好：用户想要的是结果，不是"再点一次"。
-         * 但也不能无限等 —— 占着 Tomcat 线程就是在耗资源。
-         */
-        private int busyWaitMs = 15_000;
         private double temperature = 0.2;
         /** 空 = 用 analysis.model */
         private String model = "";
@@ -124,16 +103,10 @@ public class AppProps {
         public void setDailyCap(int dailyCap) { this.dailyCap = dailyCap; }
         public int getGuestDailyCap() { return guestDailyCap; }
         public void setGuestDailyCap(int v) { this.guestDailyCap = v; }
-        public int getMaxTokensIn() { return maxTokensIn; }
-        public void setMaxTokensIn(int v) { this.maxTokensIn = v; }
         public int getMaxTokensOut() { return maxTokensOut; }
         public void setMaxTokensOut(int v) { this.maxTokensOut = v; }
         public int getTimeoutMs() { return timeoutMs; }
         public void setTimeoutMs(int v) { this.timeoutMs = v; }
-        public int getStaleSeconds() { return staleSeconds; }
-        public void setStaleSeconds(int v) { this.staleSeconds = v; }
-        public int getBusyWaitMs() { return busyWaitMs; }
-        public void setBusyWaitMs(int v) { this.busyWaitMs = v; }
         public String getProvider() { return provider; }
         public void setProvider(String provider) { this.provider = provider; }
         public boolean isSupportsTools() { return supportsTools; }

@@ -24,10 +24,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 里面没有一个人会去改 .env —— 他们只会来问一句"坏了？"。
  *
  * <p>所以这条约束写成测试：<b>用户可见的提示里不许出现配置项名</b>。
- * 排障信息该去的地方是启动日志和 {@code /api/agent/health} 的 problems ——
+ * 排障信息该去的地方是启动日志和 {@code /api/agent/provider} ——
  * 那里读者是运维，写多细都行；这里读者是同事，写配置项只会制造一次无效沟通。
  *
- * <p>和 {@code NoteCopyTest} 同一类：文案是接口的一部分，靠注释约束等于没约束。
+ * <p>同一类约束：文案是接口的一部分，靠注释约束等于没约束。
  */
 class AnalysisCopyTest {
 

@@ -13,7 +13,7 @@ const emit = defineEmits<{ open: [] }>()
     aria-label="打开问答"
     @tap="emit('open')"
   >
-    <view class="bubble">问我呀</view>
+    <view class="bubble">click me</view>
     <view class="halo" />
     <view class="body">
       <image class="bot" src="/static/askbot.png" mode="aspectFit" />
@@ -77,14 +77,15 @@ const emit = defineEmits<{ open: [] }>()
   position: absolute;
   right: 72px;
   top: 6px;
-  padding: 5px 10px;
-  font-size: 12.5px;
+  padding: 6px 11px;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.2;
-  color: #0f2b2f;
-  background: #f4fffe;
+  color: rgba(9, 38, 45, 0.86);
+  background: rgba(255, 255, 255, 0.8);
   border-radius: 12px;
   white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
   opacity: 0;
   animation: hint 8s ease-in-out infinite;
   pointer-events: none;
@@ -98,7 +99,7 @@ const emit = defineEmits<{ open: [] }>()
   height: 0;
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
-  border-left: 5px solid #f4fffe;
+  border-left: 5px solid rgba(255, 255, 255, 0.8);
 }
 
 @keyframes floaty {
@@ -125,22 +126,19 @@ const emit = defineEmits<{ open: [] }>()
 
 @keyframes hint {
   0%,
-  12% {
+  8% {
     opacity: 0;
-    transform: translateX(6px) scale(0.86);
+    transform: translateX(6px) scale(0.9);
   }
-  18% {
+  14%,
+  62% {
     opacity: 1;
     transform: translateX(0) scale(1);
   }
-  50% {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
-  58%,
+  72%,
   100% {
     opacity: 0;
-    transform: translateX(4px) scale(0.9);
+    transform: translateX(4px) scale(0.94);
   }
 }
 

@@ -632,7 +632,17 @@ src/main/java/com/herc/clsnews/
 │   ├── Analyzer.java            接模型的唯一入口
 │   ├── DeepSeekAnalyzer.java    DeepSeek 实现
 │   ├── PromptTemplate.java      读 md 提示词 + 占位符渲染
+│   ├── NewsBoard.java           列表里的板块标签：商品→港股→海外→A股（见 docs/news-board.md）
+│   ├── NewsClass.java           单条分类：公司行为 / 行情播报 / 海外 / 导流
+│   ├── LlmKey.java              模型 key 全站解析一次（analysis 与问答共用）
 │   └── StubAnalyzer.java        空实现（provider=stub 时用）
+├── agent/                       自由问答（见 docs/agent-research.md）
+│   ├── AgentResearchService.java 主循环：多轮工具调用 + 四层安全网
+│   ├── ToolRegistry.java        四个工具：latest_news / search_news / get_news / news_stats
+│   ├── ThreadMemory.java        会话摘要（确定性，不额外调模型）
+│   ├── AgentRunStore.java       agent_run 落库、会话列表与回放
+│   ├── ResearchLlm.java         模型接口（多轮 + 工具）
+│   └── DeepSeekResearchLlm.java DeepSeek 实现（流式 delta / reasoning）
 └── web/
     ├── NewsController.java      /api/news|search|analysis|status|visits（9 个接口）
     ├── VisitController.java     /api/visit/ping
@@ -645,6 +655,8 @@ src/main/java/com/herc/clsnews/
     ├── LikePattern.java         用户输入 → LIKE 模式（通配符转义）
     ├── ClientIp.java            取真实 IP（默认不信 XFF）
     └── UserAgent.java           UA → device / os / browser，纯静态零依赖
+
+docs/                            规则、约束、踩过的坑都在这里（入口：docs/README.md）
 
 src/main/resources/
 ├── static/                     前端构建产物（index.html + assets/，旧版留作 legacy.html 回滚入口）
@@ -670,10 +682,33 @@ tools/eval/                      分析质量评估：labels.csv 人工标注 + 
 
 ---
 
+## 代码风格：代码里不写注释，规则写进 `docs/`
+
+块注释（`/** */`、`/* */`）已全部移除，`//` 只允许一句话的约束或坑（不看代码就猜不到的那种）。
+
+理由：注释不随代码演进就会过期，而过期的注释比没有注释更误导 —— 人和 LLM 都会当真。所以：
+
+| 内容 | 放哪 |
+|---|---|
+| 判定顺序、词表、阈值、协议 | `docs/` 下对应的文档 |
+| 「这里为什么不能用 X」这类坑 | 允许一行 `//` |
+| 设计论证、实测数据 | `docs/` 或 PR 描述 |
+
+文档入口：[docs/README.md](docs/README.md)
+
+| 文档 | 管什么 |
+|---|---|
+| [docs/news-board.md](docs/news-board.md) | 板块标签的判定规则与词表 |
+| [docs/agent-research.md](docs/agent-research.md) | 自由问答：主循环、安全网、工具、会话记忆、配额 |
+| [docs/auth-and-quota.md](docs/auth-and-quota.md) | 鉴权模型、三角色权限矩阵、两套额度 |
+| [docs/web-client.md](docs/web-client.md) | 前端：双端流式、列表游标、搜索浮层、构建产物 |
+
+---
+
 ## 测试
 
 ```bash
-./mvnw test                    # 47 个用例，约 3 秒
+./mvnw test                    # 22 个测试类 / 151 个用例
 ./mvnw test -Dtest=NewsApiCursorTest   # 只跑游标那一组
 ```
 

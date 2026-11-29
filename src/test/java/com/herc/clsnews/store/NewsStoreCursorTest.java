@@ -13,14 +13,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * 游标查询的边界。这是线上出过事的地方，所以断言写得比较细。
- *
- * <p>背景：{@code since} 的过滤键是 id，排序键曾经是 {@code publish_time}。
- * 两者不一致时，一页装不下的那次（停机/离线/补数据后积压超过 limit）会让
- * 「本页最后一条」和「本页最大 id」不是同一行 —— 回填进来的老消息 id 大、
- * 发布时间小，排在最前面占满一页，游标落在它身上，中间那批就永久跳过。
- */
 class NewsStoreCursorTest {
 
     @TempDir

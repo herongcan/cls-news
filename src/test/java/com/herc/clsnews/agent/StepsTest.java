@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 引用校验那一步的文案：有效与剥掉分开说，数字要能被界面直接读。 */
 class StepsTest {
 
     @Test

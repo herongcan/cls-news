@@ -34,42 +34,24 @@ const {
 const booting = ref(true)
 const refreshing = ref(false)
 const kwInput = ref('')
-/** 搜索浮层的开关。搜索框从常驻一行改成「图标 + 浮层」，是为了把列表上方那 60px 还给内容 */
 const searchOpen = ref(false)
 const form = ref({ u: '', p: '' })
 const gateErr = ref('')
 const gateBusy = ref(false)
-/**
- * 会话中途失效时的重登浮层。
- *
- * <p>和启动登录层（form）分开两套状态：那边的密码输到一半、退出后不该带到重登框；
- * 反过来也一样。共用一套的话，退出再登入时会看到一个残留的密码。
- */
 const reForm = ref({ u: '', p: '' })
 const reErr = ref('')
 const reBusy = ref(false)
 let debounce: ReturnType<typeof setTimeout> | null = null
 
-/**
- * 自由问答聊天窗口的开关。
- */
 const chatOpen = ref(false)
-/**
- * 从浮层点引用跳过来的那一条的 id。
- *
- * <p>用"短暂高亮 + 自动消失"而不是长期标记：列表是持续增量的，一条一直发光的行
- * 在 30 秒后会被当成"未读"，而它只是你刚才点过的引用。
- */
 const highlightId = ref(0)
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
 const stats = computed(() => auth.stats)
 
-/** 数据源标签只取第一段：完整值是「cls.cn /v1/roll/get_roll_list」，窄屏会把标题挤没 */
 const srcShort = computed(() => (stats.value?.source || 'cls.cn').split(/\s+/)[0])
 const srcFull = computed(() => stats.value?.source || 'cls.cn')
 
-/** 抓取正常 = 绿；有过错误 = 红；还没跑过 = 琥珀 */
 const dotClass = computed(() => {
   const s = stats.value
   if (!s) return ''
@@ -81,7 +63,6 @@ const lastText = computed(() =>
   stats.value?.lastRunAt ? '抓取于 ' + stampShort(stats.value.lastRunAt) : '等待首次抓取'
 )
 
-/** 配额到顶时把数字标黄并说明原因：不解释的话，点「分析」只会收到一条 429 红字 */
 const callTitle = computed(() =>
   stats.value?.analysisCapped
     ? '今日分析已达上限，明天再试'
@@ -128,12 +109,6 @@ onMounted(async () => {
   }
 })
 
-/**
- * 浮层弹出时预填账号、清空密码。
- *
- * <p>密码不预填是底线：它从来就没落过本地（这是当初换掉「每次请求带 Basic」的全部理由），
- * 也就不存在「方便地自动重登」—— 会话过期就是得再输一次。
- */
 watch(
   () => auth.needLogin,
   (v) => {
@@ -195,13 +170,6 @@ function doLogout(): void {
   searchOpen.value = false
 }
 
-/**
- * 原地重登。
- *
- * 成功后**不重新加载列表**：断掉的那些请求在 http 层挂着，登录一成功就会带着新令牌
- * 自己重放，拿回来的正是断点处的数据。这里再 reload 一次，反而会把 items 整个替换掉、
- * 滚动位置冲回顶部 —— 那正是挑「浮层」而不是「切回全屏登录页」想避免的事。
- */
 async function submitRelogin(): Promise<void> {
   const u = reForm.value.u.trim()
   if (!u) {
@@ -220,12 +188,6 @@ async function submitRelogin(): Promise<void> {
   }
 }
 
-/**
- * 不登了，回全屏登录层。
- *
- * 挂起的请求必须一并放掉（quitRelogin 里做），否则它们要悬满两分钟才超时，
- * 期间每次轮询都会再挂一个上去。
- */
 function quitToGate(): void {
   stopPolling()
   auth.quitRelogin()
@@ -234,7 +196,6 @@ function quitToGate(): void {
   searchOpen.value = false
 }
 
-/** 搜索防抖：连打时只发最后一次，配合 composable 里的请求哨兵，响应乱序也不会错位 */
 function onKwInput(): void {
   if (debounce) clearTimeout(debounce)
   debounce = setTimeout(() => {
@@ -258,15 +219,7 @@ function clearSearch(): void {
   void search('')
 }
 
-/**
- * 顶栏实测高度。
- *
- * <p>搜索浮层要把它整块盖住，而顶栏高度不是常数：窄屏上「已收录 / 今日访客 /
- * 今日调用 / 抓取于」那行会折成两行，80px 能变成 104px。写死像素的话，
- * 第二行那几个按钮会从搜索条下沿露出一半 —— 第一版就是这么翻车的。
- */
 const hdHeight = ref(0)
-/** 浮层的 min-height：量到了就按顶栏高，没量到就让 padding 自己撑（不写死任何数字） */
 const sboxStyle = computed(() => {
   const h = hdHeight.value
   return h > 0 ? { minHeight: h + 'px' } : {}
@@ -285,12 +238,6 @@ function measureHd(): void {
     })
 }
 
-/**
- * 打开浮层。
- *
- * <p>已有关键词时回填输入框：用户点图标是想「改一下刚才搜的词」，
- * 给个空框会让他重新打一遍。列表其实还过滤着，空框和列表状态对不上。
- */
 function openSearch(): void {
   if (!kwInput.value && keyword.value) {
     kwInput.value = keyword.value
@@ -299,12 +246,6 @@ function openSearch(): void {
   nextTick(measureHd)
 }
 
-/**
- * 关闭浮层（不清关键词 —— 关掉浮层只是收起输入框，过滤结果要继续留在列表上）。
- *
- * <p>防抖里还压着一次没发出去的输入时必须当场结算：浮层关了、列表却还是全量，
- * 用户会以为搜索没生效，而字明明已经打进去了。
- */
 function closeSearch(): void {
   if (debounce) {
     clearTimeout(debounce)
@@ -314,7 +255,6 @@ function closeSearch(): void {
   searchOpen.value = false
 }
 
-/** 桌面端 Esc 收起。移动端没有键盘，出口是「取消」和点空白。 */
 function onKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape' && searchOpen.value) closeSearch()
 }
@@ -339,22 +279,10 @@ function onMoreTap(): void {
   if (state.value === 'idle') void loadMore()
 }
 
-/** 量不到顶栏高度时的兜底：按 390px 屏的实测值给 */
 const TOP_MIN = 84
 
-/** 两条矩形，只取用得到的字段 */
 type Rect = { top: number; height: number; bottom: number }
 
-/**
- * 把某一条滚到视口中间。
- *
- * <p>原来传的是固定 `offsetTop: 96` —— 那是「离顶 96px」，不是居中；而且顶栏高度
- * 会随「提示条 / 搜索命中数」出现而变化，96 在窄屏上会把卡片标题压在栏底下。
- *
- * <p>现在先量两张矩形再算：卡片高度决定居中位置，顶栏高度决定下限。
- * 卡片比视口还高时（带分析结论的长卡片）居中会把标题推到栏下面，
- * 所以取两者较大值 —— 先保证看得见标题，再谈居中。
- */
 async function scrollToCentered(id: number): Promise<void> {
   await nextTick()
   const { box, hd } = await new Promise<{ box?: Rect; hd?: Rect }>((resolve) => {
@@ -385,16 +313,6 @@ async function scrollToCentered(id: number): Promise<void> {
   })
 }
 
-/**
- * 从问答引用点某条新闻：滚到那一条、居中、高亮。
- *
- * <p>引用是 id，不是下标 —— 列表 30 秒会自动插新条目，用下标存位置一定会错位。
- *
- * <p>原来「不在当前列表就只给一句提示」。但列表首屏只加载 10 条，引用指向
- * 几小时前的新闻时几乎必然不在 DOM 里 —— 用户点了引用什么都没发生，
- * 只能自己去搜标题。现在按 id 单独取回那一条补进列表再滚（`reveal`），
- * 只有原文真的不存在（404）才提示。
- */
 async function jumpToNews(id: number): Promise<void> {
   const where = await reveal(id)
   if (where === 'missing') {
@@ -580,7 +498,6 @@ function dismissNotice(): void {
   min-height: 100vh;
   background: var(--bg);
   color: var(--text);
-  /* 底部留出悬浮入口的高度，否则「已经到底了」会被按钮盖掉半行 */
   padding-bottom: 78px;
 }
 
@@ -591,7 +508,6 @@ function dismissNotice(): void {
   font-size: 13px;
 }
 
-/* ---------- 顶栏 ---------- */
 .hd {
   position: sticky;
   top: 0;
@@ -609,7 +525,6 @@ function dismissNotice(): void {
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
-  /* 宽屏上限：正文 14px 一行拉满 1200px 会读丢行，旧页面也是 920 */
   max-width: 860px;
   width: 100%;
   margin: 0 auto;
@@ -675,7 +590,6 @@ function dismissNotice(): void {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  /* 分隔符不用「·」字符而用间距：折行时行尾不会剩一个孤零零的点 */
   gap: 4px 12px;
   font-size: 12px;
   color: var(--muted);
@@ -691,7 +605,6 @@ function dismissNotice(): void {
 .cap {
   color: var(--dim);
 }
-/* 配额用尽：数字整段转琥珀，和「游客」徽标同一套语义色 */
 .capped,
 .capped .b,
 .capped .cap {
@@ -718,7 +631,6 @@ function dismissNotice(): void {
     transform: rotate(360deg);
   }
 }
-/* 前庭功能敏感的用户看持续旋转会难受 */
 @media (prefers-reduced-motion: reduce) {
   .rotating {
     animation: none;
@@ -745,7 +657,6 @@ function dismissNotice(): void {
   border: 0.5px solid var(--amber-line);
 }
 
-/* ---------- 搜索：图标入口 + 悬浮框 ---------- */
 .icbtn {
   display: flex;
   align-items: center;
@@ -755,8 +666,6 @@ function dismissNotice(): void {
   padding: 0;
   box-sizing: border-box;
 }
-/* 放大镜用 CSS 画，不用 ⌕ 这类字形：同一个符号在浏览器和微信小程序里
-   渲染出的粗细、比例都不一样，一套 UI 会长出两个 App 的感觉 */
 .ic-glass {
   position: relative;
   width: 10px;
@@ -775,7 +684,6 @@ function dismissNotice(): void {
   background: currentColor;
   transform: rotate(45deg);
 }
-/* 有关键词在生效时点亮：列表正被过滤着，入口不能和平时长得一样 */
 .icbtn.on {
   color: var(--text);
   border-color: var(--line-2);
@@ -791,13 +699,8 @@ function dismissNotice(): void {
   flex-direction: column;
   justify-content: center;
   box-sizing: border-box;
-  /* 先给一条不用 env() 的：微信小程序对 env(safe-area-inset-top) 支持不一致，
-     calc 整条失效时 padding 会退回 0，搜索条贴在最上沿 */
   padding: 10px 16px;
   padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
-  /* 顶部铺上底色，把原来的两行顶栏盖住。
-     第一版用半透明浮条 + 淡淡的遮罩，实测背后的「已收录…」「今日调用…」
-     会从搜索框下面透出来，两种字叠在一起谁都读不清 —— 搜索时这条要独占顶部。 */
   background: var(--bg);
   border-bottom: 0.5px solid var(--line);
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.2);
@@ -842,7 +745,6 @@ function dismissNotice(): void {
   height: 42px;
   background: transparent;
   color: var(--text);
-  /* 16px 不能降：iOS Safari 对小于 16px 的输入框会自动放大整页且不缩回 */
   font-size: 16px;
 }
 .sbox-x {
@@ -889,9 +791,7 @@ function dismissNotice(): void {
   cursor: pointer;
 }
 
-/* ---------- 列表 ---------- */
 .list {
-  /* 搜索行收进浮层后，这里要自己给出与顶栏的间距 */
   padding: 8px 20px 0;
   max-width: 900px;
   width: 100%;
@@ -930,9 +830,6 @@ function dismissNotice(): void {
   cursor: pointer;
 }
 
-/* ---------- 问答入口 ---------- */
-/* 悬浮而不是放进顶栏：顶栏那两行已经排满（账号 / 数据），再塞一个入口会把
-   「退出」挤到第三行 —— 那个坑以前踩过（见 hd 上的注释）。 */
 .fab {
   position: fixed;
   right: 16px;
@@ -957,7 +854,6 @@ function dismissNotice(): void {
   background: var(--sec-fg);
 }
 
-/* ---------- 登录层 ---------- */
 .gate {
   min-height: 100vh;
   display: flex;
@@ -982,7 +878,6 @@ function dismissNotice(): void {
   color: var(--dim);
   margin-bottom: 10px;
 }
-/* 16px 是硬要求：iOS Safari 遇到小于 16px 的输入框会自动放大整页且不缩回 */
 .inp {
   background: var(--panel);
   border: 0.5px solid var(--line-2);
@@ -1021,9 +916,6 @@ function dismissNotice(): void {
   padding-top: 10px;
 }
 
-/* ---------- 会话失效浮层 ---------- */
-/* 盖在原页面上，不用 v-if 换掉整棵列表：换掉就等于把滚动位置也扔了。
-   背景压暗而不是全遮，是为了让人看得出来「东西还在下面」。 */
 .relogin {
   position: fixed;
   inset: 0;

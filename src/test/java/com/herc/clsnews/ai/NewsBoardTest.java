@@ -8,13 +8,6 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-/**
- * 市场标签的规则测试。
- *
- * <p>全离线。<b>重点在反例</b>：正例写错了顶多少一个标签，反例写错了会让读者
- * 拿着错误的框架去读一条新闻 —— 那是这个标签唯一会造成实质伤害的方式。
- * 所以「苹果公司不该被判成商品」「黄金股不该被判成商品」这类断言优先于正例。
- */
 class NewsBoardTest {
 
     @Test

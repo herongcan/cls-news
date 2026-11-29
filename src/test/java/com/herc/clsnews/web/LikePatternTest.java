@@ -14,14 +14,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * LIKE 模式转义。
- *
- * <p>两种错法都不会报错，只会「搜出来不对」：漏转义时搜 {@code 100%} 会命中
- * {@code 100元}（用户以为搜索坏了）；转义顺序错时反斜杠被二次转义，
- * 搜带反斜杠的词直接搜不到。所以既断言拼出来的字符串，也断言真的查库的结果 ——
- * 只断言字符串的话，SQL 里 ESCAPE 写错也测不出来。
- */
 class LikePatternTest {
 
     @TempDir

@@ -9,10 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
-/**
- * 假数据源：把 app.source 改成 mock 就能在完全断网的情况下验证界面和接口。
- * 每次调用都会生成新的 id，方便观察「新增高亮」是否正常。
- */
 @Component
 @ConditionalOnProperty(name = "app.source", havingValue = "mock")
 public class MockSource implements NewsSource {

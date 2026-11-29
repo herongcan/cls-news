@@ -10,16 +10,6 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * 换令牌限流。
- *
- * <p>这个类的每一条规则都直接决定「默认口令能不能被爆破」和「正常用户会不会被误锁」，
- * 而它自己没有任何外部依赖 —— 所以断言必须写死具体数字，不能只断言「锁住了」：
- * 阈值变了、退避不生效了、锁从 IP 蔓延到全局了，都必须变红。
- *
- * <p>时间用注入的时钟推进，不 sleep：锁 15 分钟的用例不可能真等 15 分钟，
- * 而 sleep 式的测试最后都会被人改成 {@code @Disabled}。
- */
 class LoginThrottleTest {
 
     private final AtomicLong clock = new AtomicLong(1_700_000_000_000L);
@@ -38,7 +28,6 @@ class LoginThrottleTest {
         return new LoginThrottle(props, clock::get);
     }
 
-    /** 连续失败 n 次（不看返回值），模拟脚本猛试。 */
     private void failTimes(LoginThrottle t, String ip, String user, int n) {
         for (int i = 0; i < n; i++) {
             t.recordFailure(ip, user);

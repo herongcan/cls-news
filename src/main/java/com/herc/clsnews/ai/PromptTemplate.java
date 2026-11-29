@@ -15,15 +15,6 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * 从 classpath 的 prompts/analyze-news.md 里读出 System / User 两段，并按 {{占位符}} 渲染。
- *
- * 为什么不把提示词写成 Java 字符串：调提示词是这个项目里最高频的操作，
- * 放在资源文件里改完重启即可，不用重新编译，也不用操心转义。
- *
- * 解析规则：以 {@code ## System} 和 {@code ## User} 开头的二级标题作为一个段，
- * 到下一个二级标题为止。其余章节（比如「与代码的对应关系」）只是给人看的，不参与渲染。
- */
 final class PromptTemplate {
 
     private static final Pattern SECTION =
@@ -33,7 +24,6 @@ final class PromptTemplate {
     private static final DateTimeFormatter TIME_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"));
 
-    /** 单条快讯正文最多送这么多字，超出截断 —— 快讯一般 300 字内，这个上限只是防止异常长文烧钱。 */
     private static final int MAX_CONTENT_CHARS = 1500;
 
     private final String system;
@@ -90,7 +80,6 @@ final class PromptTemplate {
         return body;
     }
 
-    /** 把 [{"name":"坤彩科技","code":"sh603826"}] 摊平成「坤彩科技(sh603826)」，比塞 JSON 更省 token 也更好读。 */
     private String stocksText(String stocksJson) {
         if (stocksJson == null || stocksJson.isBlank() || "[]".equals(stocksJson)) {
             return "（原文未标注个股）";

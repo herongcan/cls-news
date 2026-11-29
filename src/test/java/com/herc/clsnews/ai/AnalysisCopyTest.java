@@ -16,19 +16,6 @@ import java.nio.file.Path;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * 5xx 那句话是给同事看的，不是给运维看的。
- *
- * <p>缘起：2026-11-28 验收起实例时 key 没配全，页面上直接铺出一条红字
- * 「大模型未就绪，检查 DEEPSEEK_API_KEY 是否配置正确」。看到它的是十来个人共用的内网工具，
- * 里面没有一个人会去改 .env —— 他们只会来问一句"坏了？"。
- *
- * <p>所以这条约束写成测试：<b>用户可见的提示里不许出现配置项名</b>。
- * 排障信息该去的地方是启动日志和 {@code /api/agent/provider} ——
- * 那里读者是运维，写多细都行；这里读者是同事，写配置项只会制造一次无效沟通。
- *
- * <p>同一类约束：文案是接口的一部分，靠注释约束等于没约束。
- */
 class AnalysisCopyTest {
 
     @TempDir
@@ -38,7 +25,6 @@ class AnalysisCopyTest {
     private AppProps props;
     private long newsId;
 
-    /** ready()=false 的模型：模拟"key 没配好"，但采集和分析之外的链路都正常。 */
     private static final Analyzer NOT_READY = new Analyzer() {
         @Override
         public AnalysisResult analyze(News news) {

@@ -19,16 +19,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/**
- * 换令牌端点的限流**接线**。
- *
- * <p>为什么除了 {@link LoginThrottleTest} 还要这一层：那个类只证明「限流器本身算得对」，
- * 不能证明「接口真的调了它」。少写一行 {@code throttle.check}，所有单元用例照样全绿，
- * 而线上依然可以被无限重试 —— 这类「逻辑对、没接上」的洞只能从接口层断言。
- *
- * <p>失败延迟在这里被配成 0：这个类要断言的是状态码与计数，不是退避曲线
- * （那条在 {@link LoginThrottleTest} 里按具体毫秒断言），睡 2 秒只会让 CI 变慢。
- */
 class AuthTokenThrottleTest {
 
     @TempDir

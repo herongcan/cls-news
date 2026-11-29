@@ -25,13 +25,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
-/**
- * 接口层的测试台：真实 store + 真实 Controller，只把「会联网的那两个」换成假对象。
- *
- * <p>为什么不用 {@code @SpringBootTest}：起全容器会真的跑 {@code @Scheduled} 的采集与
- * 分析任务，测试得塞假 key、还会因为时间到了而开始花钱；失败原因也会被一堆 Bean 初始化日志埋掉。
- * 这里要断言的是「接口返回的 JSON 长什么样」，一个 standalone MockMvc 足够，也快。
- */
 public final class ApiHarness {
 
     public final JdbcTemplate jdbc;
@@ -60,7 +53,6 @@ public final class ApiHarness {
         return new ApiHarness(TestDb.create(dir));
     }
 
-    /** 插一条新闻，返回 id。 */
     public long insert(String itemId, String title, String content, long publishTime) {
         return TestDb.insert(jdbc, itemId, title, content, publishTime);
     }
@@ -69,7 +61,6 @@ public final class ApiHarness {
         return TestDb.insert(jdbc, itemId, publishTime);
     }
 
-    /** 插一条「已分析」的新闻，带上任意 analysis_json（可以是脏数据）。 */
     public long insertAnalyzed(String itemId, String analysisJson) {
         long id = TestDb.insert(jdbc, itemId, 100);
         jdbc.update("UPDATE news SET analysis_status='done', analysis_json=?, analyzed_at=? WHERE id=?",

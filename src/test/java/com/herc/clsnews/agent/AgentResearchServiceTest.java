@@ -21,20 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * research（自由提问）编排的分支测试，全部假模型 + 真 ToolRegistry（打真库）。
- *
- * <p>要钉死的核心是「循环的安全网」：
- * <ol>
- *   <li>模型决定调工具 → 工具真执行 → 结果回灌 → 模型再答，这一整条链路走得通</li>
- *   <li>模型引用了它没查到的 id → 被白名单剥掉（防编造）</li>
- *   <li>模型连续无进展 → 中止，不无限烧 token</li>
- *   <li>轮数上限：到 {@value AgentResearchService#MAX_TOOL_ROUNDS} 轮封顶</li>
- * </ol>
- *
- * <p>假模型只控制「回 tool_calls 还是回正文」，工具是真跑 SQLite 的 —— 这样
- * 「引用白名单」才有真实的 id 可验。
- */
 class AgentResearchServiceTest {
 
     @TempDir
@@ -63,10 +49,6 @@ class AgentResearchServiceTest {
                 "正文内容", System.currentTimeMillis() / 1000);
     }
 
-    /**
-     * 多轮工具调用：模型先调 search_news，工具返回真实结果，模型再引用那个 id 回答。
-     * 结果必须有那个 id 的引用，且落库为 kind=research。
-     */
     @Test
     @DisplayName("多轮工具调用：模型查到的 id 能进引用")
     void toolRoundTripYieldsCitation() {
@@ -87,12 +69,6 @@ class AgentResearchServiceTest {
         assertEquals("research", row.kind());
     }
 
-    /**
-     * 正文要按增量推给 sink，而不是等整个 Turn 返回。
-     *
-     * <p>这条测的是「编排层有没有把 delta 口接上」—— 假模型把一次回答拆成两段回调，
-     * sink 必须收到两段不同时间的文本；只收到一段（或一段都没有）说明还在走非流式那条路。
-     */
     @Test
     @DisplayName("正文按增量推给 sink")
     void streamsAnswerDeltas() {
@@ -123,9 +99,6 @@ class AgentResearchServiceTest {
         assertEquals(r.answer().text(), String.join("", deltas));
     }
 
-    /**
-     * 模型引用了它没查到的 id：白名单剥掉，不留进 refs。
-     */
     @Test
     @DisplayName("引用没查到的 id 被剥掉")
     void fabricatedCitationStripped() {
@@ -142,12 +115,6 @@ class AgentResearchServiceTest {
         assertThat(r.answer().refs()).doesNotContain(fake);
     }
 
-    /**
-     * 模型连续无进展（不回工具也不回正文）：中止，不无限循环。
-     *
-     * <p>轮数从 2 变成 3：连续两轮空 ⇒ 跳出循环，但还要走一次「无工具强制作答」
-     * （见 {@code FORCE_ANSWER_HARD}）—— 那一次不是检索，是最后一次逼它说话。
-     */
     @Test
     @DisplayName("连续无进展则中止")
     void stallsAreCapped() {
@@ -162,13 +129,6 @@ class AgentResearchServiceTest {
         assertThat(llm.callCount()).isLessThanOrEqualTo(3);
     }
 
-    /**
-     * 轮数上限：模型一直要调工具，到 {@value AgentResearchService#MAX_TOOL_ROUNDS} 轮封顶，
-     * 最后一轮<b>不带工具</b>，逼它把已经查到的写成正文。
-     *
-     * <p>这是 2026-11-28「英伟达最近怎么了」被判拒答的那个 bug：以前最后一轮仍然带着
-     * tools，模型继续回 tool_calls、content 为空，于是明明查了三轮却一个字都没写出来。
-     */
     @Test
     @DisplayName("工具调用轮数封顶，最后一轮不带工具")
     void toolRoundsCapped() {
@@ -188,12 +148,6 @@ class AgentResearchServiceTest {
         assertThat(llm.lastTools()).isNull();
     }
 
-    /**
-     * 渠道声明不支持 function calling：一分钱都不该花，直接拒。
-     *
-     * <p>这条钉的是「不降级」这个决定。把工具说明塞进 prompt 让模型输出 JSON（伪调用）
-     * 看起来也能跑，但模型会编造查询结果 —— 那比拒答严重得多。
-     */
     @Test
     @DisplayName("渠道不支持 tools 时直接拒，不跑循环")
     void rejectsWhenProviderHasNoTools() {
@@ -212,9 +166,6 @@ class AgentResearchServiceTest {
         assertThrows(AgentException.class, () -> noTools.preflight("tester", null));
     }
 
-    /**
-     * 收束轮仍然空手（模型把 tool_calls 当正文回）：再逼一次，仍要出回答。
-     */
     @Test
     @DisplayName("收束轮空手时兜底逼问")
     void forcedAnswerFallback() {
@@ -232,7 +183,6 @@ class AgentResearchServiceTest {
         assertThat(llm.callCount()).isEqualTo(5);
     }
 
-    /** 空问题直接 400，不落库。 */
     @Test
     @DisplayName("空问题 400")
     void emptyQuestionRejected() {
@@ -242,13 +192,6 @@ class AgentResearchServiceTest {
 
     // ---------------------------------------------------------------- Step 3 会话记忆
 
-    /**
-     * 追问的核心：上一轮的问题、结论、引用都要进 system，而且那个 id 还能继续被引用。
-     *
-     * <p>「历史引用进白名单」这一条尤其关键：模型答对了「那第二条说的是 XX」，
-     * 但如果上一轮的 id 不在白名单里，{@code [[1201]]} 会被剥成裸文本 ——
-     * 用户看到的是一个不能点的编号，会以为模型在编。
-     */
     @Test
     @DisplayName("追问：上一轮问答进 system，历史引用不被剥")
     void followUpSeesHistoryAndKeepsRefs() {
@@ -329,13 +272,10 @@ class AgentResearchServiceTest {
         return new ResearchLlm.Turn(text, List.of(), 10, 5, 10);
     }
 
-    /** 按脚本逐次返回的假模型：第一次 chat 返回脚本[0]，第二次返回脚本[1]，以此类推。 */
     static final class FakeResearchLlm implements ResearchLlm {
         private final List<Turn> script = new ArrayList<>();
         private int calls = 0;
-        /** 最近一次调用收到的 tools；null 表示「这一轮不给工具」= 收束轮 */
         private JsonNode lastTools;
-        /** 最近一次调用收到的完整消息列表，用来断言 system 里到底拼了什么 */
         private List<Message> lastMessages;
 
         void script(List<Turn> s) {
@@ -355,7 +295,6 @@ class AgentResearchServiceTest {
             return lastMessages;
         }
 
-        /** 这一轮 system 的全文，断言会话记忆用 */
         String lastSystem() {
             return lastMessages == null || lastMessages.isEmpty()
                     ? "" : String.valueOf(lastMessages.get(0).content());
@@ -373,12 +312,6 @@ class AgentResearchServiceTest {
             return t;
         }
 
-        /**
-         * 流式重载：把这一轮的正文拆成两段回调，模拟「边生成边到」。
-         *
-         * <p>计数与 lastTools 仍走上面的 {@link #chat(List, JsonNode)}，
-         * 否则两条路径各记一次，callCount 会翻倍。
-         */
         @Override
         public Turn chat(List<Message> messages, JsonNode tools, Consumer<String> onDelta) {
             Turn t = chat(messages, tools);

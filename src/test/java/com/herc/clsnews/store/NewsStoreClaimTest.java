@@ -20,13 +20,6 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * 分析任务的状态迁移。
- *
- * <p>这一组是「花钱」的那部分：认领错了就是同一条消息被调两次模型，
- * 释放漏了就是条目永远停在 analyzing，页面上看起来「点了没反应」。
- * 都是不会报错、只会静默出错的类型，最适合用测试固定住。
- */
 class NewsStoreClaimTest {
 
     @TempDir

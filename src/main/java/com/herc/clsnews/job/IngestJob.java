@@ -12,10 +12,6 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 
-/**
- * 抓取调度。固定延迟（fixedDelay）而不是固定频率：上一轮没跑完不会叠加，
- * 慢的时候自动降频，这对被采集方更礼貌，也避免自己打自己。
- */
 @Component
 public class IngestJob {
 

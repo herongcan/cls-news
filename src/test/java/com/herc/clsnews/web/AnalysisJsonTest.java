@@ -11,14 +11,6 @@ import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * {@code analysis_json} 的解析与兜底。
- *
- * <p>这一列存的是大模型原样输出：可能是合法 JSON、可能少字段、也可能是
- * 半截被截断的串（改过 max-tokens 就会遇到）。解析失败如果往外抛，
- * 表现是「整页 500」或者「列表里某一条永远渲染不出来」—— 一条坏数据毁掉整屏，
- * 所以必须在边界处吞掉并且只影响这一条。
- */
 class AnalysisJsonTest {
 
     @TempDir

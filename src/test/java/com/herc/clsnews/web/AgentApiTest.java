@@ -26,24 +26,12 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
-/**
- * 历史会话两个只读接口的契约测试，全部假模型、0 token。
- *
- * <p>要钉死的是三个承诺：
- * <ol>
- *   <li>列表按最近提问排序，<b>标题取首问</b> —— 拿最近一问当标题，一片「那第二条呢」
- *       谁也认不出是哪段对话</li>
- *   <li>详情还原成 user/ai 交替的消息，引用和时间都在</li>
- *   <li>失败的轮次不进历史，也不把别人的会话列给我</li>
- * </ol>
- */
 class AgentApiTest {
 
     @TempDir
     Path tmp;
 
     private JdbcTemplate jdbc;
-    /** 与控制器共用同一个 store：用例要从接口写、从库里读，各 new 一个也能通，但会掩盖"两个 bean 各持一份连接"这类问题 */
     private AgentRunStore runs;
     private MockMvc mvc;
     private AppProps props;
@@ -62,7 +50,6 @@ class AgentApiTest {
                 .build();
     }
 
-    /** 本测试只关心历史接口，research 用一份「能构造」的假实现即可。 */
     private AgentResearchService researchService() {
         return new AgentResearchService(runs, new FakeResearchLlm(),
                 new ToolRegistry(new NewsStore(jdbc), mapper), props, mapper);
@@ -86,17 +73,6 @@ class AgentApiTest {
                 body.isBlank() ? mapper.createObjectNode() : mapper.readTree(body));
     }
 
-    /**
-     * 种一轮 research。
-     *
-     * <p><b>时间显式写死，不用 now()</b>：{@code insertResearchRunning} 用的是秒级
-     * {@code now()}，同一秒内种的多行 created_at 完全相同，「最近的在前」就验证不了 ——
-     * 用例会退化成一条「只要不抛异常就绿」的假测试。
-     *
-     * <p><b>actor 用 anonymous</b>：standalone MockMvc 没装 BasicAuthFilter，
-     * {@link Roles#of} 判为 rw，{@code actorOf} 于是回落到 anonymous。种子不跟这条
-     * 走的话列表恒为空，失败看起来像 SQL 写错了。
-     */
     private void seedTurn(String runId, String threadId, String question, long at, boolean ok) {
         runs.insertResearchRunning(runId, question, "anonymous", threadId, null);
         if (ok) {
@@ -176,7 +152,6 @@ class AgentApiTest {
         assertThat(r.body().get("items")).isEmpty();
     }
 
-    /** research 的假模型。本测试不跑 research，只要有这个 Bean 能构造 AgentController 即可。 */
     static final class FakeResearchLlm implements ResearchLlm {
 
         @Override

@@ -7,12 +7,6 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * research 答案的引用提取与白名单过滤。
- *
- * <p>核心是「引用必须可核对」：模型引用的 {@code [[id]]} 只能来自工具真的返回过的
- * 白名单，编造的 id 被剥掉，但正文里的标记原样保留（用户能看到它引了东西，只是不可点）。
- */
 class ResearchAnswerTest {
 
     @Test

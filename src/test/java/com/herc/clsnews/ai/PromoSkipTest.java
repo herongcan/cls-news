@@ -18,17 +18,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * 栏目导流条目的前置拦截。
- *
- * <p>为什么值得单独立测：这条规则唯一的产出是"省下不该花的钱"，而省钱这件事
- * 在正常路径上<strong>看不出来</strong> —— 拦截生效和拦截失效，接口都不会报错，
- * 区别只在账单上。所以必须靠断言"模型调用次数为 0、记账次数不变"来证明。
- *
- * <p>三个必须同时成立的边界：
- * ① 导流条被拦在模型调用之前；② 历史上已分析过的导流条仍能取到缓存（不能因为新规则把旧结果藏掉）；
- * ③ 正常条目和「【」不在标题首位的条目不能被误杀。
- */
 class PromoSkipTest {
 
     @TempDir
@@ -108,7 +97,6 @@ class PromoSkipTest {
         assertThat(analyzer.calls.get()).as("只看首位，不做 contains —— 后者会误杀大量引用式标题").isEqualTo(1);
     }
 
-    /** 只数调用次数，返回一个结构合法的最小结果。 */
     private static final class CountingAnalyzer implements Analyzer {
 
         final AtomicInteger calls = new AtomicInteger();

@@ -14,15 +14,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 
-/**
- * 后台自动消化 pending 队列。**默认关闭**，分析改由用户在页面上逐条点击触发。
- *
- * <p>要恢复「抓进来就自动分析」的老行为，把 app.analysis.auto 设成 true。
- * 两条链路共用 {@link AnalysisService}，配额、就绪判定、落库只有一份实现，
- * 不会出现「手动能跑自动跑不了」这种两套逻辑各自腐化的情况。
- *
- * <p>同时要求 enabled=true 和 auto=true —— 前者是总闸，后者只决定要不要后台跑。
- */
 @Component
 @ConditionalOnProperty(prefix = "app.analysis", name = {"enabled", "auto"}, havingValue = "true")
 public class AnalysisWorker {
@@ -35,7 +26,6 @@ public class AnalysisWorker {
     private final AnalysisService service;
     private final ObjectMapper mapper;
 
-    /** 让「未就绪」「配额用完」各只报一次，不然每 10 秒刷一行，日志会被自己淹没 */
     private boolean warnedNotReady = false;
     private boolean warnedCapped = false;
 

@@ -11,28 +11,11 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.ZoneId;
 
-/**
- * 分析能力的唯一入口。手动点击和后台调度都走这里，区别只在谁来触发。
- *
- * <p>为什么必须从 {@link com.herc.clsnews.job.AnalysisWorker} 里抽出来：
- * Worker 带 {@code @ConditionalOnProperty}，手动模式下整个 Bean 不创建，
- * 那么写在它构造函数里的「启动时把 analyzing 打回 pending」也跟着消失。
- * 进程被杀一次就会留下永远停在 analyzing 的行，用户点击只会一直收到
- * 「正在分析中」——而那个「正在分析」的请求早就死了。这是把恢复逻辑
- * 放在一个可能不存在的 Bean 里的必然结果。
- */
 @Service
 public class AnalysisService {
 
     private static final Logger log = LoggerFactory.getLogger(AnalysisService.class);
 
-    /**
-     * 结果多新算「不用重算」。
-     * 这条规则挡的不是技术问题，是人的问题：10 个同事共用一个账号，
-     * 同一条消息谁都想点一下看看，没有这层保护就是 10 次调用。
-     * 真要重算由运维带 force=true 手工调接口 —— 界面故意不提供这个入口：
-     * 同样的输入再喂一遍模型，答案基本不会变，点一次只是多花一次钱。
-     */
     private static final long FRESH_SECONDS = 90;
 
     private final NewsStore store;
@@ -56,7 +39,6 @@ public class AnalysisService {
         }
     }
 
-    /** @param item 落库后的最新状态；@param cached true = 命中旧结果，没有调用模型 */
     public record Outcome(News item, boolean cached) {
     }
 
@@ -64,20 +46,10 @@ public class AnalysisService {
         return props.getAnalysis().isEnabled();
     }
 
-    /** 能不能真的干活：开关开着 + key 配好了。false 时点击应该直接拒绝，而不是逐条去撞墙。 */
     public boolean ready() {
         return enabled() && analyzer.ready();
     }
 
-    /**
-     * 今日已调用模型的次数（不是「已分析的行数」）。
-     *
-     * <p>为什么按调用次数算配额：失败重试和运维手工重算会让同一行被调用多次，
-     * 按「已分析的行数」计永远撞不到上限，而每次都是真金白银的一次请求。
-     * 查表而不是内存计数器，重启和多实例都准。
-     *
-     * @param actor null = 全站总次数（主账号看到的数字）；非 null = 只数这个角色花的
-     */
     public long usedToday(String actor) {
         long startOfDay = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toEpochSecond();
         return store.countCallsSince(startOfDay, actor);
@@ -95,14 +67,6 @@ public class AnalysisService {
         return usedToday() >= dailyCap();
     }
 
-    /**
-     * 这个角色现在还能不能分析。
-     *
-     * <p>两层都要判：全局 daily-cap 管总量（花多少钱），角色额度管分配。
-     * 只判角色额度的话，游客能突破全站上限。
-     *
-     * @param actorCap null = 该角色没有独立额度，只受全局上限约束
-     */
     public boolean capped(String actor, Integer actorCap) {
         if (usedToday() >= dailyCap()) {
             return true;
@@ -110,27 +74,14 @@ public class AnalysisService {
         return actorCap != null && usedToday(actor) >= actorCap;
     }
 
-    /** 当前模型标识，给 /api/status 看，也用于判断线上到底跑的是哪个模型。 */
     public String modelName() {
         return analyzer.modelName();
     }
 
-    /** 本轮进程的用量摘要。会随重启清零，只作参考；准数看 usedToday()。 */
     public String usage() {
         return analyzer.usage();
     }
 
-    /**
-     * 分析一条消息。
-     *
-     * <p>语义是「用户点了就出结果」，所以三种情况不调模型：
-     * 已经分析过且结果新鲜（返回旧结果）、有人正在分析（BUSY）、今日配额用完（CAPPED）。
-     *
-     * @param force    true 时无视新鲜度强制重算，只给运维手工调用，界面不暴露
-     * @param actor    谁触发的，记账用（rw / guest / ro / auto）。null 当 rw
-     * @param actorCap 该角色的独立日额度，null = 只受全局 daily-cap 约束
-     * @throws AnalysisException 所有可预期的失败都从这里出去，带状态码和错误码
-     */
     public Outcome analyzeNews(long id, boolean force, String actor, Integer actorCap) {
         if (!enabled()) {
             throw new AnalysisException(503, "DISABLED", "分析功能已暂停");

@@ -9,13 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * 探针响应的判定规则。
- *
- * <p><b>这里最容易错的一条</b>：HTTP 200 但模型没调工具，该记 {@code null}（无法确认），
- * 不是 {@code false}（不支持）。记成 false 会让「明明能用、只是模型不听话」的渠道被判死，
- * 而人看到 false 只会去换渠道 —— 换完还是一样，因为问题从来不在渠道。
- */
 class ProviderProbeTest {
 
     private static final String TOOL_CALL_BODY = """

@@ -12,34 +12,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 内存账号表，三档角色的唯一来源。
- *
- * <p>为什么从 {@code BasicAuthFilter} 抽出来：换 token 的那一步（{@code POST /api/auth/token}）
- * 也要校验 Basic 凭证，而它在过滤器链里已经被放行了 —— 不抽出来就得复制一份账号构造逻辑，
- * 那两处迟早会不一致（改了一处忘了另一处，症状是「登录能过但 token 换不出来」）。
- *
- * <p>仍然是内存表，不查库：账号来自环境变量，进程启动时成型，运行期不变。
- * 放数据库的唯一好处是能在线改密码，代价是一个私用工具多了一张表和一套后台，
- * 不划算 —— 改密码的方式就是改 {@code .env} 再重启。
- *
- * <p>命令行 {@code curl -u} 仍可用，但只能用于 {@code POST /api/auth/token} 换令牌 ——
- * 密码不再能直连业务接口（见 {@link BasicAuthFilter} 的类注释），
- * 所以运维排查是「换一次票，然后一直带 Bearer」。
- */
 @Component
 @ConditionalOnProperty(prefix = "app.security", name = "enabled", havingValue = "true")
 public class AccountStore {
 
     private static final Logger log = LoggerFactory.getLogger(AccountStore.class);
 
-    /**
-     * 一个账号。{@code secret} 是整段 {@code user:pass} 的字节。
-     *
-     * <p>为什么不拆成字段分别比较：分开比时「用户名对了、密码错了」和「用户名就错了」
-     * 的耗时不同，能一点点把用户名试出来。整段比 + {@link MessageDigest#isEqual}
-     * 只泄露「整段对不对」。
-     */
     public record Account(String user, String role, byte[] secret) { }
 
     private final Map<String, Account> accounts;
@@ -87,7 +65,6 @@ public class AccountStore {
                 .toList();
     }
 
-    /** 解析 {@code user:pass,user2:pass2} 加入表。格式错的打 warn 跳过，不静默生效。 */
     private void addList(Map<String, Account> map, String raw, String role, String label) {
         if (raw == null || raw.isBlank()) {
             return;
@@ -111,15 +88,6 @@ public class AccountStore {
         }
     }
 
-    /**
-     * 校验解码后的 {@code user:pass} 字节。
-     *
-     * <p>用户名本身不是秘密（登录框里看得见），按名字查表不构成额外泄露；
-     * 真正不能按字节短路比较的是密码，所以比较放在 {@link MessageDigest#isEqual}。
-     *
-     * @param raw Basic 头 Base64 解码后的原始字节
-     * @return 匹配的账号；用户名不存在、格式非法或密码不符时返回 {@code null}
-     */
     public Account verifyBasic(byte[] raw) {
         int colon = -1;
         for (int i = 0; i < raw.length; i++) {
@@ -132,7 +100,6 @@ public class AccountStore {
         return MessageDigest.isEqual(raw, acct.secret()) ? acct : null;
     }
 
-    /** 按用户名取账号，只用于 token 换新时确认账号还在、角色没变。 */
     public Account find(String user) {
         return user == null ? null : accounts.get(user);
     }

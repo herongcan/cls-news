@@ -7,6 +7,7 @@ import com.herc.clsnews.agent.AgentRunStore;
 import com.herc.clsnews.agent.ResearchLlm;
 import com.herc.clsnews.agent.ToolRegistry;
 import com.herc.clsnews.config.AppProps;
+import com.herc.clsnews.rag.RagSearchService;
 import com.herc.clsnews.store.NewsStore;
 import com.herc.clsnews.support.TestDb;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +25,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 class AgentApiTest {
@@ -52,7 +54,7 @@ class AgentApiTest {
 
     private AgentResearchService researchService() {
         return new AgentResearchService(runs, new FakeResearchLlm(),
-                new ToolRegistry(new NewsStore(jdbc), mapper), props, mapper);
+                new ToolRegistry(new NewsStore(jdbc), mapper, mock(RagSearchService.class), props), props, mapper);
     }
 
     private record Resp(int status, JsonNode body) {

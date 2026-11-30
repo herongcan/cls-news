@@ -77,6 +77,22 @@ class AuthMatrixTest {
         return tokens.issue(user, role).accessToken();
     }
 
+    // ---------- RAG ----------
+
+    @Test
+    @DisplayName("RAG 只对 rw 开放：只读与游客都不能调，避免任何人拿它刷 embedding 额度")
+    void ragOnlyForRw() throws Exception {
+        String ro = tokenOf("ro", "ro");
+        String guest = tokenOf("guest", "guest");
+        String rw = tokenOf("admin", "rw");
+
+        assertThat(callWithToken("GET", "/api/rag/search", ro, null).denied(403)).isTrue();
+        assertThat(callWithToken("GET", "/api/rag/state", ro, null).denied(403)).isTrue();
+        assertThat(callWithToken("POST", "/api/rag/index", ro, null).denied(403)).isTrue();
+        assertThat(callWithToken("GET", "/api/rag/search", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("GET", "/api/rag/search", rw, null).passed()).isTrue();
+    }
+
     // ---------- 免认证 ----------
 
     @Test

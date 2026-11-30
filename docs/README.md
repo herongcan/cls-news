@@ -10,4 +10,5 @@
 | [web-client.md](web-client.md) | 前端：双端流式解码、列表双游标、搜索浮层、构建产物 | 改页面、调交互、小程序端异常时 |
 | [agent-plan.md](agent-plan.md) | Agent 层的历史设计与分阶段方案（111KB） | 想了解为什么这样设计；注意 Step 1 模板主线已下线，§9 接口描述不再对应代码 |
 | [spring-ai-refactor.md](spring-ai-refactor.md) | 接 Spring AI 的四条边界、分阶段实施、六条协议回放用例 | 判断要不要接框架、迁哪几条路径、做协议回归时 |
+| [news-rag.md](news-rag.md) | bge-m3 向量索引与新闻混合检索：三张表、索引退避、RRF、24 题验收（R0/R1 已落地，默认关闭） | 开索引、评召回、向 Agent 开放语义搜索时 |
 | [proto/](proto/) | 交互原型页面 | 改交互前对一下视觉 |

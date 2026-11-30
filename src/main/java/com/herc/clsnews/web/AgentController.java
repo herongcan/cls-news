@@ -229,6 +229,7 @@ public class AgentController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("provider", caps.provider());
         body.put("model", research.modelName());
+        body.put("modelClient", research.clientName());
         body.put("researchReady", props.getAgent().isEnabled() && research.llmReady() && caps.canResearch());
         body.put("caps", caps);
         body.put("probe", research.lastProbe());

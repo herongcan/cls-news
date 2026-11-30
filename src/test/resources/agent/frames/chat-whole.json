@@ -1,0 +1,24 @@
+{
+  "id": "chatcmpl-whole-1",
+  "object": "chat.completion",
+  "created": 1796004898,
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "整包回答：已查到降准相关消息。",
+        "tool_calls": [
+          {
+            "id": "call_whole_1",
+            "type": "function",
+            "function": { "name": "search_news", "arguments": "{\"query\":\"降准\"}" }
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": { "prompt_tokens": 111, "completion_tokens": 22, "total_tokens": 133 }
+}

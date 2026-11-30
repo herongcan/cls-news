@@ -35,6 +35,10 @@ public class BasicAuthFilter extends OncePerRequestFilter {
 
     private static final Set<String> READ_ONLY_DENY = Set.of("/api/visits/logs");
 
+    // 语义检索每次查询都要调一次 embedding 接口，放开给只读和游客等于给任何人一个刷额度的入口。
+    // 这里用前缀拒绝而不是白名单式的 startsWith：拒绝侧多拦不算错，漏拦才是问题
+    private static final String RAG_PREFIX = "/api/rag/";
+
     private static final Set<String> GUEST_DENY =
             Set.of("/api/visits", "/api/visits/logs");
 
@@ -156,7 +160,7 @@ public class BasicAuthFilter extends OncePerRequestFilter {
     }
 
     private boolean allowedForGuest(HttpServletRequest req, String uri) {
-        if (GUEST_DENY.contains(uri)) return false;
+        if (uri.startsWith(RAG_PREFIX) || GUEST_DENY.contains(uri)) return false;
         String m = req.getMethod();
         if ("GET".equals(m) || "HEAD".equals(m) || "OPTIONS".equals(m)) return true;
         if (!"POST".equals(m)) return false;
@@ -168,7 +172,7 @@ public class BasicAuthFilter extends OncePerRequestFilter {
     }
 
     private boolean allowedForReadOnly(HttpServletRequest req, String uri) {
-        if (READ_ONLY_DENY.contains(uri)) return false;
+        if (uri.startsWith(RAG_PREFIX) || READ_ONLY_DENY.contains(uri)) return false;
         String m = req.getMethod();
         if ("GET".equals(m) || "HEAD".equals(m) || "OPTIONS".equals(m)) return true;
         return "POST".equals(m) && READ_ONLY_POST.contains(uri);

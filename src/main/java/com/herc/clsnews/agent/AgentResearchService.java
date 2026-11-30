@@ -51,6 +51,15 @@ public class AgentResearchService {
                它指的是 system 里「本会话此前的提问记录」中最近一轮的内容；
                按那轮的结论和引用编号去理解，不确定时用 get_news 把那条原文查出来再答。""";
 
+    // 语义检索开着才追加：与 toolsSchema 的 4/5 个工具保持同一份开关，避免提示词介绍了不存在的工具
+    static final String SYSTEM_RAG = """
+            7. 还有一个工具 find_related_news：用一句自然语言描述要找的内容，按语义召回。
+               说不出确切关键词（「那个给服务器散热的生意」）时用它；查公司名、代码仍用 search_news。
+            8. 「有没有材料」看的是相关性，不是「检索有没有结果」。检索几乎总会有返回，
+               若那些电报虽然字面相近、却并不回答这个问题（find_related_news 还会写明
+               「只是语义相近、未确认与问题相关」），就当没有依据，直接说「库里没有相关的电报」，
+               不要挑几条相近的凑成答案。""";
+
     private final AgentRunStore runs;
     private final ResearchLlm llm;
     private final ToolRegistry tools;
@@ -82,6 +91,10 @@ public class AgentResearchService {
 
     public String modelName() {
         return llm.modelName();
+    }
+
+    public String clientName() {
+        return llm.clientName();
     }
 
     public ProviderProbe lastProbe() {
@@ -139,7 +152,7 @@ public class AgentResearchService {
             // 会话记录拼进同一条 system：连续多条 system 在部分渠道上会被合并或报错，
             // 而它是背景信息、不是用户说的话，也不该混进 user 消息里。
             messages.add(ResearchLlm.Message.system(
-                    memory.empty() ? SYSTEM : SYSTEM + "\n\n" + memory.text()));
+                    memory.empty() ? systemPrompt() : systemPrompt() + "\n\n" + memory.text()));
             messages.add(ResearchLlm.Message.user(q));
 
             int tokensIn = 0;
@@ -263,6 +276,10 @@ public class AgentResearchService {
                     "当前模型（" + caps.provider() + "）不支持工具调用，自由提问用不了");
         }
         checkQuota(cfg, actor, actorCap);
+    }
+
+    private String systemPrompt() {
+        return props.getRag().isSearchEnabled() ? SYSTEM + "\n" + SYSTEM_RAG : SYSTEM;
     }
 
     private void collectIds(String result, Set<Long> allowed) {

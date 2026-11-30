@@ -1,10 +1,23 @@
 import { computed, ref } from 'vue'
 import { ApiError } from '@/api/http'
-import { analyzeNews, fetchBefore, fetchLatest, fetchNewer, fetchOne, searchNews } from '@/api/news'
-import type { NewsItem, Stats } from '@/api/types'
+import {
+  analyzeNews,
+  fetchBefore,
+  fetchLatest,
+  fetchNewer,
+  fetchOne,
+  searchNews,
+  semanticSearch
+} from '@/api/news'
+import type { NewsItem, PageCursor, SemanticHit, Stats } from '@/api/types'
 import { useAuth } from '@/stores/auth'
 
 const PAGE = 10
+// 语义结果是一次性快照，没有游标可分页；20 条之后相似度排序已经没参考价值
+const SEMANTIC_LIMIT = 20
+// 余弦分界：达到它直接展开，低于它折叠。这是展示分档，不是过滤阈值——
+// 后面那道 min-score=0.45 才是噪声底，被挡掉的条目再也拿不回来
+const SEMANTIC_STRONG = 0.62
 const POLL_INTERVAL = 3000
 const POLL_MAX = 20
 const REFRESH_MS = 30000
@@ -14,11 +27,28 @@ const REFRESH_ROUNDS = 5
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export type FeedState = 'loading' | 'idle' | 'more' | 'end' | 'err' | 'empty'
+export type SearchMode = 'keyword' | 'semantic'
+
+function toNewsItem(h: SemanticHit): NewsItem {
+  const sec = Math.floor(Date.parse(h.publishTime) / 1000)
+  return {
+    id: h.id,
+    time: Number.isFinite(sec) ? sec : 0,
+    title: h.title,
+    text: h.snippet
+  }
+}
 
 export function useNewsFeed() {
   const items = ref<NewsItem[]>([])
+  // 语义模式下相关度偏低的那些：和 items 分开存，模板才能把两档分别渲染
+  const weakItems = ref<NewsItem[]>([])
+  const weakOpen = ref(false)
   const stats = ref<Stats | null>(null)
   const keyword = ref('')
+  // 默认语义：整句提问比关键词好用得多。mode 只管「有搜索词时走哪条检索」，
+  // 搜索框空着时无论 mode 是什么都走信息流——否则一进首页就被清空成「请输入问题」
+  const mode = ref<SearchMode>('semantic')
   const loading = ref(false)
   const loadingMore = ref(false)
   const hasMore = ref(true)
@@ -32,13 +62,16 @@ export function useNewsFeed() {
   let visible = true
   let pulling = false
 
-  const cursor = ref(0)
+  // 游标是 (发布时间, id) 一对，和列表的排序键一致；只存 id 会跳过补采条目
+  const cursor = ref<PageCursor>({ t: 0, id: 0 })
+
+  const total = computed(() => items.value.length + weakItems.value.length)
 
   const state = computed<FeedState>(() => {
     if (loading.value) return 'loading'
     if (error.value) return 'err'
     if (loadingMore.value) return 'more'
-    if (!items.value.length) return keyword.value ? 'empty' : hasMore.value ? 'loading' : 'empty'
+    if (!total.value) return keyword.value ? 'empty' : hasMore.value ? 'loading' : 'empty'
     return hasMore.value ? 'idle' : 'end'
   })
 
@@ -47,28 +80,67 @@ export function useNewsFeed() {
   }
 
   function patch(id: number, next: Partial<NewsItem>): void {
-    const i = items.value.findIndex((x) => x.id === id)
-    if (i >= 0) items.value[i] = { ...items.value[i], ...next }
+    // 折叠区里的条目也可能被点分析，两个列表都要找，否则按钮永远停在「分析中」
+    for (const list of [items, weakItems]) {
+      const i = list.value.findIndex((x) => x.id === id)
+      if (i >= 0) list.value[i] = { ...list.value[i], ...next }
+    }
   }
 
   function replace(item: NewsItem): void {
-    const i = items.value.findIndex((x) => x.id === item.id)
-    if (i >= 0) items.value[i] = item
+    for (const list of [items, weakItems]) {
+      const i = list.value.findIndex((x) => x.id === item.id)
+      if (i >= 0) list.value[i] = item
+    }
   }
 
   async function reload(): Promise<void> {
     const my = ++requestSeq
+    // 整页替换开始了，上一页的翻页结果已经作废：锁必须跟着放开。
+    // 否则「翻页请求在路上时又搜了一次」会把 loadingMore 永久钉在 true，
+    // 底部一直停在「加载更早的记录…」，连重新搜索都救不回来
+    loadingMore.value = false
     loading.value = true
     error.value = ''
     try {
+      if (mode.value === 'semantic' && keyword.value) {
+        const res = await semanticSearch(keyword.value, SEMANTIC_LIMIT)
+        if (my !== requestSeq) return
+        // 分数得跟着条目一起带走：分成两档后还要在各档内部重排，只留 NewsItem 就排不了
+        type Scored = { item: NewsItem; cos: number | null }
+        const strong: Scored[] = []
+        const weak: Scored[] = []
+        for (const h of res.items) {
+          // 只被关键词命中的条目没有余弦分，那是字面精确匹配，一律算高相关
+          const cos = h.vectorScore ?? null
+          const hit = cos == null || cos >= SEMANTIC_STRONG
+          ;(hit ? strong : weak).push({ item: toNewsItem(h), cos })
+        }
+        // 档内按余弦降序：RRF 分数把两路名次揉在一起，纯关键词命中的精确匹配会被顶到
+        // 语义更强的条目后面。没有余弦分的（字面命中）排最前——字面比「语义相近」更硬
+        const rank = (s: Scored) => (s.cos == null ? 2 : s.cos)
+        strong.sort((a, b) => rank(b) - rank(a))
+        weak.sort((a, b) => rank(b) - rank(a))
+        items.value = strong.map((s) => s.item)
+        weakItems.value = weak.map((s) => s.item)
+        weakOpen.value = false
+        hasMore.value = false
+        matched.value = strong.length + weak.length
+        // 语义结果是另一条时间线，绝不能拿它推进 nextSince，否则信息流会以为这段已经看过
+        notice.value = res.degraded ? res.note || '语义检索暂不可用，已退回关键词' : ''
+        return
+      }
+      weakItems.value = []
+      weakOpen.value = false
       const page = keyword.value
-        ? await searchNews(keyword.value, 0, PAGE)
+        ? await searchNews(keyword.value, { t: 0, id: 0 }, PAGE)
         : await fetchLatest(PAGE)
       if (my !== requestSeq) return
       items.value = page.items
       hasMore.value = page.hasMore
       // 换了一整页，游标跟着换：这里允许回退，因为列表已经被整体替换
-      cursor.value = page.items.length ? page.items[page.items.length - 1].id : 0
+      const tail = page.items[page.items.length - 1]
+      cursor.value = tail ? { t: tail.time, id: tail.id } : { t: 0, id: 0 }
       // 只有信息流才推进增量游标。搜索结果是另一条时间线，拿它推进会让
       // 「搜索期间到达的新条目」在退出搜索后被当成已看过 —— 那正是另一条丢条路径。
       if (!keyword.value) {
@@ -90,6 +162,9 @@ export function useNewsFeed() {
   }
 
   async function loadMore(): Promise<void> {
+    // 语义结果没有下一页：翻到第 20 条之后相似度排序已经不可解释。
+    // 只在真有搜索词时才算语义结果——空搜索框下是信息流，照样要能往下翻
+    if (mode.value === 'semantic' && keyword.value) return
     if (loading.value || loadingMore.value || !hasMore.value) return
     const my = requestSeq
     loadingMore.value = true
@@ -100,19 +175,27 @@ export function useNewsFeed() {
         : await fetchBefore(cursor.value, PAGE)
       if (my !== requestSeq) return
       const seen = new Set(items.value.map((x) => x.id))
-      items.value = items.value.concat(page.items.filter((x) => !seen.has(x.id)))
+      const fresh = page.items.filter((x) => !seen.has(x.id))
+      items.value = items.value.concat(fresh)
       hasMore.value = page.hasMore
+      // 整页都是已见过的：游标推进不到新位置，再翻还是这一页 —— 直接判定到底，
+      // 否则用户会一直滚、一直请求同一批，看起来就是「加载不完」
+      if (!fresh.length && page.items.length) hasMore.value = false
       // 只前进：插进来的条目（reveal）不进这个数，游标只认连续交付到哪
-      if (page.items.length) cursor.value = page.items[page.items.length - 1].id
+      const tail = page.items[page.items.length - 1]
+      if (tail) cursor.value = { t: tail.time, id: tail.id }
     } catch (e) {
       if (my !== requestSeq) return
       error.value = e instanceof ApiError ? e.message : '加载失败'
     } finally {
-      if (my === requestSeq) loadingMore.value = false
+      // 无条件收紧：requestSeq 变了说明这次结果已被丢弃（不能写进列表），
+      // 但锁是本地状态，用 my === requestSeq 守着就会永久停在「加载更早」
+      loadingMore.value = false
     }
   }
 
-  async function search(kw: string): Promise<void> {
+  async function search(kw: string, next: SearchMode = mode.value): Promise<void> {
+    mode.value = next
     keyword.value = kw.trim()
     await reload()
   }
@@ -120,6 +203,7 @@ export function useNewsFeed() {
   async function reveal(id: number): Promise<'here' | 'added' | 'missing'> {
     // 搜索状态下列表只剩命中项。引用的语义是「这条在信息流里的位置」，
     // 所以先退出搜索再定位；留在搜索里补一条不匹配关键词的条目，看起来像搜错了。
+    // 只清搜索词、不动 mode：默认是语义，把 tab 掰回关键词会让人以为点错了
     if (keyword.value) {
       keyword.value = ''
       await reload()
@@ -140,6 +224,8 @@ export function useNewsFeed() {
 
   async function pullNewer(silent = true): Promise<void> {
     // 搜索模式下不插队：插进来的新条目不属于这次搜索，会让人以为关键词匹配错了
+    // 语义结果同理：快照被实时流冲掉，用户看到的排序就和刚才的问题无关了。
+    // 判据只认 keyword：默认语义下 mode 长期是 semantic，拿它当开关会让信息流永远不刷新
     if (keyword.value || loading.value || loadingMore.value) return
     if (!nextSince.value) return
     const my = requestSeq
@@ -220,7 +306,8 @@ export function useNewsFeed() {
     // 这里先判一次是为了**不发这个请求**：省一次往返，也不会让按钮闪一下「分析中」。
     // 判据与后端 NewsClass.isPromo 是同一套，改一处必须同步另一处。
     // 后端那道拦截不能省 —— 它才是真正挡住钱的，这里只是体验优化。
-    const known = items.value.find((x) => x.id === id)
+    const known =
+      items.value.find((x) => x.id === id) ?? weakItems.value.find((x) => x.id === id)
     const lead = known?.title || known?.text || ''
     if (lead.startsWith('【')) {
       notice.value = '该条是栏目导流（【…】开头），没有可分析的信息，建议直接看原文'
@@ -263,10 +350,19 @@ export function useNewsFeed() {
     notice.value = '分析超时，稍后再试'
   }
 
+  function toggleWeak(): void {
+    weakOpen.value = !weakOpen.value
+  }
+
   return {
     items,
+    weakItems,
+    weakOpen,
+    toggleWeak,
+    total,
     stats,
     keyword,
+    mode,
     loading,
     loadingMore,
     hasMore,

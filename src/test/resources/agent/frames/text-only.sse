@@ -1,0 +1,12 @@
+data: {"id":"929c927c-ad8e-432a-9618-1975a69c907f","object":"chat.completion.chunk","created":1796005149,"model":"deepseek-flash","system_fingerprint":"bc19ba97cbe016479903222bb1578db6","choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning_content":""},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"929c927c-ad8e-432a-9618-1975a69c907f","object":"chat.completion.chunk","created":1796005149,"model":"deepseek-flash","system_fingerprint":"bc19ba97cbe016479903222bb1578db6","choices":[{"index":0,"delta":{"content":"今天是","reasoning_content":null},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"929c927c-ad8e-432a-9618-1975a69c907f","object":"chat.completion.chunk","created":1796005149,"model":"deepseek-flash","system_fingerprint":"bc19ba97cbe016479903222bb1578db6","choices":[{"index":0,"delta":{"content":"星期四","reasoning_content":null},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"929c927c-ad8e-432a-9618-1975a69c907f","object":"chat.completion.chunk","created":1796005149,"model":"deepseek-flash","system_fingerprint":"bc19ba97cbe016479903222bb1578db6","choices":[{"index":0,"delta":{"content":"。","reasoning_content":null},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"929c927c-ad8e-432a-9618-1975a69c907f","object":"chat.completion.chunk","created":1796005149,"model":"deepseek-flash","system_fingerprint":"bc19ba97cbe016479903222bb1578db6","choices":[{"index":0,"delta":{"content":"","reasoning_content":null},"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":47,"completion_tokens":164,"total_tokens":211,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":160},"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":47}}
+
+data: [DONE]
+

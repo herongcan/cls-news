@@ -3,6 +3,7 @@ package com.herc.clsnews.agent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.herc.clsnews.config.AppProps;
+import com.herc.clsnews.rag.RagSearchService;
 import com.herc.clsnews.support.TestDb;
 import com.herc.clsnews.store.NewsStore;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,7 +43,7 @@ class AgentResearchServiceTest {
         newsStore = new NewsStore(jdbc);
         llm = new FakeResearchLlm();
         service = new AgentResearchService(new AgentRunStore(jdbc), llm,
-                new ToolRegistry(newsStore, new ObjectMapper()), props, new ObjectMapper());
+                new ToolRegistry(newsStore, new ObjectMapper(), mock(RagSearchService.class), props), props, new ObjectMapper());
     }
 
     private long seed(String title) {
@@ -153,7 +155,7 @@ class AgentResearchServiceTest {
     void rejectsWhenProviderHasNoTools() {
         props.getAgent().setSupportsTools(false);
         AgentResearchService noTools = new AgentResearchService(
-                new AgentRunStore(jdbc), llm, new ToolRegistry(newsStore, new ObjectMapper()),
+                new AgentRunStore(jdbc), llm, new ToolRegistry(newsStore, new ObjectMapper(), mock(RagSearchService.class), props),
                 props, new ObjectMapper());
 
         AgentException e = assertThrows(AgentException.class,
@@ -262,8 +264,23 @@ class AgentResearchServiceTest {
         assertThat(llm.lastSystem()).doesNotContain("注定失败的问题");
     }
 
-    // ---------------------------------------------------------------- 假模型
+    @Test
+    @DisplayName("语义检索开关决定提示词里有没有相关性规则")
+    void systemPromptFollowsRagSwitch() {
+        // 代码默认值是开，这条要验「关掉时不出现」，必须先把开关压回去
+        props.getRag().setSearchEnabled(false);
+        llm.script(List.of(answer("答一。")));
+        service.ask("第一问", null, "tester", null, Proc.NOOP);
+        assertThat(llm.lastSystem()).doesNotContain("find_related_news");
 
+        props.getRag().setSearchEnabled(true);
+        llm.script(List.of(answer("答二。")));
+        service.ask("第二问", null, "tester", null, Proc.NOOP);
+        // 提示词介绍了工具却没在 schema 里给出，或者反过来，都会让模型瞎试
+        assertThat(llm.lastSystem()).contains("find_related_news").contains("只是语义相近");
+    }
+
+    // ---------------------------------------------------------------- 假模型
     static ResearchLlm.Turn tools(String name, String args) {
         return new ResearchLlm.Turn("", List.of(new ResearchLlm.ToolCall("c1", name, args)), 10, 1, 10);
     }

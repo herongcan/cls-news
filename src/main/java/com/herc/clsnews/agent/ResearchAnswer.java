@@ -9,24 +9,28 @@ import java.util.regex.Pattern;
 
 public record ResearchAnswer(String text, List<Long> refs) {
 
-    private static final Pattern REF = Pattern.compile("\\[\\[(\\d+)\\]\\]");
+    // 模型偶尔写成 [[#12]]（把工具返回的行首 # 也带进来了），两种都认，统一成 [[12]]
+    private static final Pattern REF = Pattern.compile("\\[\\[#?(\\d+)\\]\\]");
 
     public ResearchAnswer {
         refs = refs == null ? List.of() : List.copyOf(refs);
     }
 
     public static ResearchAnswer extract(String text, Set<Long> allowed) {
+        if (text == null) {
+            return new ResearchAnswer("", List.of());
+        }
+        String normalized = REF.matcher(text)
+                .replaceAll(m -> Matcher.quoteReplacement("[[" + m.group(1) + "]]"));
         List<Long> refs = new ArrayList<>();
-        if (text != null) {
-            Matcher m = REF.matcher(text);
-            while (m.find()) {
-                long id = Long.parseLong(m.group(1));
-                if (allowed.contains(id) && !refs.contains(id)) {
-                    refs.add(id);
-                }
+        Matcher m = REF.matcher(normalized);
+        while (m.find()) {
+            long id = Long.parseLong(m.group(1));
+            if (allowed.contains(id) && !refs.contains(id)) {
+                refs.add(id);
             }
         }
-        return new ResearchAnswer(text == null ? "" : text, refs);
+        return new ResearchAnswer(normalized, refs);
     }
 
     public static Set<Long> allMentionedIds(String text) {

@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS news (
                                                       -- pending | done | failed | skipped
     analysis_json   TEXT,                             -- 大模型输出，见 prompts/analyze-news.md
     analyzed_at     INTEGER,
-    model           TEXT
+    model           TEXT,
+    embedding_version TEXT                            -- 已成功写入哪版向量，空=未索引；老库靠 NewsStore 里 ALTER 补
 );
 
 CREATE INDEX IF NOT EXISTS idx_news_publish ON news (publish_time DESC, id DESC);
@@ -164,3 +165,29 @@ CREATE INDEX IF NOT EXISTS idx_run_created ON agent_run (created_at DESC);
 -- 模板主线的防重复扣费索引（uq_brief_active）与 delta 查找索引已随功能下线：
 -- 老库里它们仍然存在（删索引是破坏性迁移，且不影响 research 新行），
 -- 新建库不再创建。
+
+-- 语义检索的向量。一条电报一行，不切块：正文中位数 151 字，切块只会把同一件事拆成
+-- 几条几乎重复的证据，反而挤占前五名的位置。
+CREATE TABLE IF NOT EXISTS news_embedding (
+    news_id       INTEGER NOT NULL,
+    index_version TEXT    NOT NULL,                   -- 模型+维度+输入格式一起绑版本，换模型必须换版本号
+    vec           BLOB    NOT NULL,                   -- float32 小端，长度 = dimensions * 4
+    doc_chars     INTEGER NOT NULL,                   -- 送进模型的原文字符数，排查截断用
+    updated_at    INTEGER NOT NULL,
+    PRIMARY KEY (news_id, index_version)
+);
+
+-- 失败单独一张表：留在主表里会被待办查询当成「缺失」反复重扫，等于每次轮询都重新付费。
+CREATE TABLE IF NOT EXISTS news_embedding_fail (
+    news_id       INTEGER NOT NULL,
+    index_version TEXT    NOT NULL,
+    attempts      INTEGER NOT NULL,
+    last_error    TEXT,
+    next_retry_at INTEGER NOT NULL,                   -- epoch 秒，到这个时间之前不再尝试
+    PRIMARY KEY (news_id, index_version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_emb_version  ON news_embedding (index_version, news_id);
+-- 注意 idx_news_emb_ver 故意不写在这里：老库的 news 表还没有 embedding_version 列，
+-- 脚本执行到 CREATE INDEX 会因「列不存在」直接失败，而这个脚本是每次启动都跑的。
+-- 该索引在 NewsStore.ensureEmbeddingColumn() 补完列之后创建。

@@ -37,13 +37,22 @@ function qs(query?: Query): string {
   return parts.length ? '?' + parts.join('&') : ''
 }
 
+// Spring 的默认错误体里 error 是 "SERVICE_UNAVAILABLE" 这类状态码字面量，
+// 真正的原因是 message。只认 error 会把它显示成「503 SERVICE_UNAVAILABLE」。
+function isStatusToken(v: string): boolean {
+  if (/^[A-Z0-9_ ]{6,}$/.test(v)) return true
+  return /^(bad request|unauthorized|forbidden|not found|conflict|too many requests|internal server error|service unavailable)$/i.test(
+    v,
+  )
+}
+
 function pickMessage(data: unknown, status: number): string {
   if (typeof data === 'string' && data.trim()) return data.trim()
   if (data && typeof data === 'object') {
     const body = data as Record<string, unknown>
-    for (const key of ['error', 'message', 'msg']) {
+    for (const key of ['message', 'msg', 'error']) {
       const v = body[key]
-      if (typeof v === 'string' && v.trim()) return v.trim()
+      if (typeof v === 'string' && v.trim() && !isStatusToken(v.trim())) return v.trim()
     }
   }
   if (status === 401) return '登录已过期，请重新登录'

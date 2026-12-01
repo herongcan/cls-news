@@ -23,6 +23,9 @@ export interface Analysis {
   inference?: string
 }
 
+// 服务端的读模型是 read/NewsView.java，这里只是它在前端的镜像：
+// 字段名、顺序、可空性都必须对得上。改一边不跟另一边，
+// NewsViewContractTest 会直接红（它会读这个文件的源码比对字段）。
 export interface NewsItem {
   id: number
   time: number

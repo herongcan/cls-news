@@ -24,6 +24,9 @@ tools/eval/labels*.csv
 tools/eval/labels*.csv.bak
 tools/eval/review.html
 
-# 跑批报告：一次性的实测结论，带本机路径与当次样本，属于产物不进仓库。
-# 设计论证仍写在 docs/spring-ai-refactor.md 里，那里才是长期维护的那份。
-docs/ab-bench-*.md
+# 过程记录：决策经过、踩坑复盘、阶段方案、实测数据。长期维护的机制说明在
+# docs/architecture.md，这里只是本地留档，不进仓库。
+notes/
+
+# 工作区记忆/会话数据（WorkBuddy 生成，属于本机状态，不进仓库）
+.workbuddy/

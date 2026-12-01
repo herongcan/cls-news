@@ -2,8 +2,7 @@ package com.herc.clsnews.rag;
 
 import com.herc.clsnews.config.AppProps;
 import com.herc.clsnews.store.NewsStore;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -14,9 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Component
+@Slf4j
 public class NewsIndexer {
-
-    private static final Logger log = LoggerFactory.getLogger(NewsIndexer.class);
 
     private static final int MAX_ERROR_CHARS = 500;
 

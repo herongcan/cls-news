@@ -2,14 +2,12 @@ package com.herc.clsnews.ai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.herc.clsnews.config.AppProps;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 @Component
+@Slf4j
 public class LlmKey {
-
-    private static final Logger log = LoggerFactory.getLogger(LlmKey.class);
 
     private final LlmCredential.Resolved resolved;
 

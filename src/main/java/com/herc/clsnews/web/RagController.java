@@ -8,7 +8,6 @@ import com.herc.clsnews.store.NewsStore;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -115,16 +114,6 @@ public class RagController {
         body.put("failed", store.countEmbeddingFailures(version, now));
         body.put("lastIndexedAt", last == null ? null : Instant.ofEpochSecond(last).toString());
         return body;
-    }
-
-    // Spring 默认不把 reason 写进响应体（include-message=never），前端只会拿到一句笼统的兜底文案。
-    // 这几条 429/503 的原因（限几次、等多久、开关没开）恰恰是使用者唯一能自救的信息
-    @ExceptionHandler(ResponseStatusException.class)
-    public ResponseEntity<Map<String, Object>> rejected(ResponseStatusException e) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error", e.getStatusCode().toString());
-        body.put("message", e.getReason() == null ? "" : e.getReason());
-        return ResponseEntity.status(e.getStatusCode()).body(body);
     }
 
     private static Map<String, Object> view(RagSearchService.Item item) {

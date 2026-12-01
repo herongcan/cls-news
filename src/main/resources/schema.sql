@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS auth_token (
 CREATE INDEX IF NOT EXISTS idx_token_session ON auth_token (session);
 CREATE INDEX IF NOT EXISTS idx_token_expires ON auth_token (expires_at);
 
--- ============ Agent 层（设计见 docs/agent-plan.md §5） ============
+-- ============ Agent 层 ============
 -- 一轮自由问答就是一行。这里的核心不是存结果，而是**存钱花在哪了**：
 -- 谁问的、问了什么、答了什么、花了多少 token。
 -- 没有这张表，「历史会话」回看不了，「今天用了多少次额度」也只能靠猜。

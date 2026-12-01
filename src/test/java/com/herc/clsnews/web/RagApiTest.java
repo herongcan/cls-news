@@ -59,7 +59,8 @@ class RagApiTest {
     private void rebuild() {
         mvc = MockMvcBuilders.standaloneSetup(new RagController(
                 props, search, indexer, embedding, store,
-                new SearchThrottle(props, System::currentTimeMillis))).build();
+                new SearchThrottle(props, System::currentTimeMillis)))
+                .setControllerAdvice(new ApiExceptionHandler()).build();
     }
 
     @Test

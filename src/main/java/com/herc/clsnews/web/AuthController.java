@@ -3,8 +3,7 @@ package com.herc.clsnews.web;
 import com.herc.clsnews.config.AppProps;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,9 +20,8 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/auth")
 @ConditionalOnProperty(prefix = "app.security", name = "enabled", havingValue = "true")
+@Slf4j
 public class AuthController {
-
-    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
 
     public record RefreshRequest(String refreshToken) { }
 

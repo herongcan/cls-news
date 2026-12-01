@@ -4,11 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.herc.clsnews.classify.StockCodes;
 import com.herc.clsnews.config.AppProps;
+import com.herc.clsnews.metrics.AiMetrics;
 import com.herc.clsnews.model.News;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import io.micrometer.core.instrument.Timer;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.net.http.HttpClient;
@@ -16,37 +17,31 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.regex.Pattern;
 
 @Component
-@ConditionalOnProperty(prefix = "app.analysis", name = "provider", havingValue = "deepseek")
+@Slf4j
 public class DeepSeekAnalyzer implements Analyzer {
 
-    private static final Logger log = LoggerFactory.getLogger(DeepSeekAnalyzer.class);
+    /** 配置里用这个名字切到 DeepSeek（及其他 OpenAI 兼容端点）。 */
+    public static final String ID = "deepseek";
 
     private static final String PROMPT_RESOURCE = "prompts/analyze-news.md";
     private static final Set<String> DIRECTIONS = Set.of("bullish", "neutral", "bearish");
     private static final int MAX_ATTEMPTS = 2;
 
-    private static final Pattern CN_CODE = Pattern.compile("^(sh|sz|bj)\\d{6}$");
-    private static final Pattern HK_CODE = Pattern.compile("^hk\\d{4,5}$");
-    private static final Pattern HK_BARE = Pattern.compile("^\\d{4,5}$");
-    private static final Pattern US_CODE = Pattern.compile("^[A-Z]{1,5}(\\.[A-Z]{1,2})?$");
-
-    private static final Set<String> CODE_NOISE = Set.of("未标注", "未标", "未知", "无", "-", "null");
-
     private final AppProps props;
     private final ObjectMapper mapper;
     private final HttpClient http;
     private final PromptTemplate prompt;
+    private final AiMetrics metrics;
 
     private final String apiKey;
     private final String keySource;
@@ -55,10 +50,12 @@ public class DeepSeekAnalyzer implements Analyzer {
     private final AtomicLong tokensIn = new AtomicLong();
     private final AtomicLong tokensOut = new AtomicLong();
 
-    public DeepSeekAnalyzer(AppProps props, ObjectMapper mapper, LlmKey llmKey) {
+    public DeepSeekAnalyzer(AppProps props, ObjectMapper mapper, LlmKey llmKey, Clock clock,
+                            AiMetrics metrics) {
         this.props = props;
         this.mapper = mapper;
-        this.prompt = PromptTemplate.load(PROMPT_RESOURCE);
+        this.metrics = metrics;
+        this.prompt = PromptTemplate.load(PROMPT_RESOURCE, clock);
         this.http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
@@ -76,16 +73,9 @@ public class DeepSeekAnalyzer implements Analyzer {
         String key = resolved == null ? null : resolved.value();
         this.keySource = resolved == null ? "未配置" : resolved.source();
         this.apiKey = key;
-
-        if (key == null) {
-            // 不再重复 LlmCredential.hint()：LlmKey 启动时已经打过一次三选一，
-            // 两处都打只会让日志看起来像两个独立的故障
-            log.error("单条分析不可用（采集照常）：base-url={} 没有可用的 key，来源见上面「模型 key」那行",
-                    cfg.getBaseUrl());
-        } else {
-            log.info("DeepSeekAnalyzer 就绪：model={} baseUrl={} key={}…（来自 {}）",
-                    cfg.getModel(), cfg.getBaseUrl(), LlmCredential.mask(key), keySource);
-        }
+        // 这里不打印「就绪/不可用」：装配点 Analyzers 负责宣布选了谁、能不能用。
+        // 每个实现各自播报时，provider=stub 的部署里也会冒出「DeepSeekAnalyzer 就绪」，
+        // 看起来像两个 provider 同时生效。
     }
 
     @Override
@@ -100,6 +90,9 @@ public class DeepSeekAnalyzer implements Analyzer {
         Exception last = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             java.util.concurrent.CompletableFuture<HttpResponse<String>> future = null;
+            // 停表在 finally：超时那一次也要以真实耗时进总数，否则调 timeout-ms 时
+            // 最想看的那部分恰好被漏掉。两次尝试之间那 1.5 秒退避不计入 —— 那是等待，不是调用
+            Timer.Sample sample = metrics.start();
             try {
                 HttpRequest req = HttpRequest.newBuilder()
                         .uri(URI.create(trimSlash(cfg.getBaseUrl()) + "/chat/completions"))
@@ -135,6 +128,8 @@ public class DeepSeekAnalyzer implements Analyzer {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw e;
+            } finally {
+                metrics.end(sample, AiMetrics.OP_ANALYSIS);
             }
             if (attempt < MAX_ATTEMPTS) {
                 log.warn("第 {} 次调用失败（{}），1.5 秒后重试", attempt, last.getMessage());
@@ -192,7 +187,9 @@ public class DeepSeekAnalyzer implements Analyzer {
         }
 
         AnalysisResult r = normalize(j, model, sourceCodes(news.stocksJson()));
-        log.info("分析完成 model={} sentiment={} conf={} tokens={}+{}", model, r.sentiment(),
+        // 「分析完成」由链路层（AnalysisRunner）打一行带 id 的 INFO；这里只说模型侧的用量，
+        // 两条链路各打一次「分析完成」时，同一件事会出现两行，排查时分不清谁是谁
+        log.debug("模型返回 model={} sentiment={} conf={} tokens={}+{}", model, r.sentiment(),
                 r.confidence(), in, out);
         return r;
     }
@@ -256,9 +253,9 @@ public class DeepSeekAnalyzer implements Analyzer {
             }
 
             // 代码前缀比模型自报的 market 可靠（「market 写美股、代码却是 sh600362」实测出现过）
-            String byCode = marketOf("", rawCode);
-            String market = byCode.isBlank() ? marketOf(s.path("market").asText(""), "") : byCode;
-            String code = canonicalCode(market, rawCode);
+            String byCode = StockCodes.marketOf("", rawCode);
+            String market = byCode.isBlank() ? StockCodes.marketOf(s.path("market").asText(""), "") : byCode;
+            String code = StockCodes.canonical(market, rawCode);
             if (code.isBlank() && !rawCode.isBlank()) {
                 log.debug("丢弃非法代码 [{}]（{}）", rawCode, name);
             }
@@ -271,7 +268,7 @@ public class DeepSeekAnalyzer implements Analyzer {
                     log.debug("股票代码纠正 {}：模型给 {}，来源为 {}", name, code, truth);
                 }
                 code = truth.toLowerCase(Locale.ROOT);
-                market = "A股";
+                market = StockCodes.A_SHARE;
             }
             if (code.isBlank() && name.isBlank()) {
                 continue;
@@ -290,84 +287,18 @@ public class DeepSeekAnalyzer implements Analyzer {
         return new AnalysisResult(sentiment, confidence, summary, inference, sectors, stocks, model);
     }
 
-    private String marketOf(String raw, String code) {
-        String m = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
-        if (m.contains("港股") || m.contains("香港") || m.equals("hk")) {
-            return "港股";
-        }
-        if (m.contains("美股") || m.contains("美国") || m.equals("us")) {
-            return "美股";
-        }
-        if (m.contains("a股") || m.contains("沪深") || m.contains("中国") || m.equals("cn")) {
-            return "A股";
-        }
-        String c = code == null ? "" : code.trim().toLowerCase(Locale.ROOT);
-        if (c.startsWith("sh") || c.startsWith("sz") || c.startsWith("bj")) {
-            return "A股";
-        }
-        if (c.startsWith("hk")) {
-            return "港股";
-        }
-        return "";
-    }
-
-    private String canonicalCode(String market, String raw) {
-        if (raw == null) {
-            return "";
-        }
-        String c = raw.trim();
-        if (c.isEmpty()) {
-            return "";
-        }
-        String lower = c.toLowerCase(Locale.ROOT);
-        // 只允许字母数字和点，「未标注」这类中文占位直接出局
-        if (CODE_NOISE.contains(lower) || !lower.matches("[a-z0-9.]+")) {
-            return "";
-        }
-        return switch (market) {
-            case "A股" -> CN_CODE.matcher(lower).matches() ? lower : "";
-            case "港股" -> {
-                if (HK_CODE.matcher(lower).matches()) {
-                    yield lower;
-                }
-                yield HK_BARE.matcher(lower).matches() ? "hk" + lower : "";
-            }
-            case "美股" -> {
-                String u = lower.toUpperCase(Locale.ROOT);
-                if (u.startsWith("US") && u.length() > 2) {
-                    u = u.substring(2);
-                }
-                yield US_CODE.matcher(u).matches() ? u : "";
-            }
-            default -> {
-                // market 缺失时只认代码前缀自证的 A 股/港股。
-                // 纯字母不做美股推断 —— 否则模型写的「OX」会被当成真 ticker 存进去。
-                if (CN_CODE.matcher(lower).matches()) {
-                    yield lower;
-                }
-                if (HK_CODE.matcher(lower).matches()) {
-                    yield lower;
-                }
-                yield HK_BARE.matcher(lower).matches() ? "hk" + lower : "";
-            }
-        };
-    }
-
+    /**
+     * 解析原文的 stock_list（JSON 字符串在 {@code news.stocksJson()} 里）。
+     *
+     * <p>只有「解析」留在这里：它是接口格式，跟代码规则无关。规则本身在
+     * {@link StockCodes#byName}，那边有独立测试。
+     */
     private Map<String, String> sourceCodes(String stocksJson) {
         if (stocksJson == null || stocksJson.isBlank() || "[]".equals(stocksJson)) {
             return Map.of();
         }
         try {
-            JsonNode arr = mapper.readTree(stocksJson);
-            Map<String, String> map = new HashMap<>();
-            for (JsonNode s : arr) {
-                String name = s.path("name").asText("");
-                String code = s.path("code").asText("");
-                if (!name.isBlank() && !code.isBlank()) {
-                    map.put(name, code);
-                }
-            }
-            return map;
+            return StockCodes.byName(mapper.readTree(stocksJson));
         } catch (Exception e) {
             return Map.of();
         }
@@ -386,8 +317,24 @@ public class DeepSeekAnalyzer implements Analyzer {
     }
 
     @Override
+    public String id() {
+        return ID;
+    }
+
+    @Override
     public String modelName() {
         return props.getAnalysis().getModel();
+    }
+
+    @Override
+    public boolean requiresKey() {
+        return true;
+    }
+
+    @Override
+    public String describe() {
+        return "model=" + modelName() + " baseUrl=" + props.getAnalysis().getBaseUrl()
+                + " key=" + (apiKey == null ? "未配置" : LlmCredential.mask(apiKey) + "（来自 " + keySource + "）");
     }
 
     @Override

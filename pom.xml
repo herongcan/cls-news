@@ -76,6 +76,16 @@
             <version>${sqlite.version}</version>
         </dependency>
         <!--
+            只为编译期生成样板代码（getter/setter、log 字段），版本由 Boot 管。
+            optional=true 让依赖不往下游传递；它编译进字节码后运行期不需要，
+            spring-boot-maven-plugin 的 excludes 也会把它挡在 fat jar 之外。
+        -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!--
             只引 starter-test 的 JUnit 5 + AssertJ + MockMvc，不写 @SpringBootTest：
             起全容器会真的跑 @Scheduled 的采集和分析任务，还得塞假 key。
             store/过滤器这些被测对象直接用真实的 JdbcTemplate + 临时 sqlite 文件构造，
@@ -90,9 +100,36 @@
 
     <build>
         <plugins>
+            <!--
+                必须显式声明处理器路径：JDK 21 起 javac 不再自动运行 classpath 上的注解处理器，
+                只把 lombok 放进 dependencies 是不够的 —— 编译会静默跳过 @Getter，
+                然后在别处报「找不到符号 getXxx()」，看起来像依赖没引进来。
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                            <version>${lombok.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!-- 注解处理器只在编译期用，不该进 fat jar 的 lib 目录 -->
+                    <excludes>
+                        <exclude>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </exclude>
+                    </excludes>
+                </configuration>
             </plugin>
         </plugins>
     </build>

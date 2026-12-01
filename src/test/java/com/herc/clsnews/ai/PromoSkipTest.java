@@ -1,6 +1,7 @@
 package com.herc.clsnews.ai;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.herc.clsnews.support.TestAnalysis;
+import com.herc.clsnews.error.ApiException;
 import com.herc.clsnews.config.AppProps;
 import com.herc.clsnews.model.News;
 import com.herc.clsnews.store.NewsStore;
@@ -17,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.herc.clsnews.support.TestClock;
 
 class PromoSkipTest {
 
@@ -39,7 +41,7 @@ class PromoSkipTest {
         props.getAnalysis().setDailyCap(300);
 
         analyzer = new CountingAnalyzer();
-        service = new AnalysisService(store, analyzer, props, new ObjectMapper());
+        service = TestAnalysis.service(store, analyzer, props, TestClock.cst());
     }
 
     @Test
@@ -50,9 +52,9 @@ class PromoSkipTest {
         long usedBefore = service.usedToday();
 
         assertThatThrownBy(() -> service.analyzeNews(id, false, "rw", null))
-                .isInstanceOf(AnalysisException.class)
+                .isInstanceOf(ApiException.class)
                 .satisfies(e -> {
-                    AnalysisException ae = (AnalysisException) e;
+                    ApiException ae = (ApiException) e;
                     assertThat(ae.status()).as("400 而不是 5xx：这不是故障，是不该发这个请求").isEqualTo(400);
                     assertThat(ae.code()).isEqualTo("PROMO_ITEM");
                 });
@@ -100,6 +102,11 @@ class PromoSkipTest {
     private static final class CountingAnalyzer implements Analyzer {
 
         final AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public String id() {
+            return "counting";
+        }
 
         @Override
         public AnalysisResult analyze(News news) {

@@ -2,9 +2,9 @@ package com.herc.clsnews.job;
 
 import com.herc.clsnews.model.RawItem;
 import com.herc.clsnews.source.NewsSource;
+import com.herc.clsnews.source.Sources;
 import com.herc.clsnews.store.NewsStore;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -13,9 +13,8 @@ import java.util.Comparator;
 import java.util.List;
 
 @Component
+@Slf4j
 public class IngestJob {
-
-    private static final Logger log = LoggerFactory.getLogger(IngestJob.class);
 
     private final NewsSource source;
     private final NewsStore store;
@@ -26,8 +25,8 @@ public class IngestJob {
     private volatile String lastError;
     private volatile long totalRuns = 0;
 
-    public IngestJob(NewsSource source, NewsStore store) {
-        this.source = source;
+    public IngestJob(Sources sources, NewsStore store) {
+        this.source = sources.current();
         this.store = store;
     }
 

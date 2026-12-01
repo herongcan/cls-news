@@ -1,17 +1,15 @@
 package com.herc.clsnews.job;
 
 import com.herc.clsnews.store.AccessLogStore;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 
 @Component
+@Slf4j
 public class AccessLogCleaner {
-
-    private static final Logger log = LoggerFactory.getLogger(AccessLogCleaner.class);
 
     private static final int KEEP_DAYS = 90;
 

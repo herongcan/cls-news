@@ -1,7 +1,6 @@
 package com.herc.clsnews.source;
 
 import com.herc.clsnews.model.RawItem;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -10,8 +9,10 @@ import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 @Component
-@ConditionalOnProperty(name = "app.source", havingValue = "mock")
 public class MockSource implements NewsSource {
+
+    /** 配置里用这个名字切到假数据。 */
+    public static final String ID = "mock";
 
     private static final String[] SAMPLES = {
             "财联社11月11日电，新加坡海峡时报指数上涨1%至5,311.06点。",
@@ -39,7 +40,12 @@ public class MockSource implements NewsSource {
     }
 
     @Override
-    public String name() {
+    public String id() {
+        return ID;
+    }
+
+    @Override
+    public String label() {
         return "mock (假数据)";
     }
 }

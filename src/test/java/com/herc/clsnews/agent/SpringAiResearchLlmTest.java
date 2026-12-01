@@ -4,8 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.herc.clsnews.ai.LlmKey;
 import com.herc.clsnews.config.AppProps;
+import com.herc.clsnews.metrics.AiMetrics;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -19,8 +22,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
-// 帧来自 2026-11-30 对 deepseek 官方渠道的真实抓包（见 docs/spring-ai-refactor.md），
+// 帧来自 2026-11-30 对 deepseek 官方渠道的真实抓包（原始记录在本地 notes/，未入库），
 // 只删掉了纯 reasoning_content 的帧，其余原样保留
 class SpringAiResearchLlmTest {
 
@@ -88,6 +92,10 @@ class SpringAiResearchLlmTest {
     }
 
     private SpringAiResearchLlm llm(Stub stub, boolean stream) {
+        return llm(stub, stream, new SimpleMeterRegistry());
+    }
+
+    private SpringAiResearchLlm llm(Stub stub, boolean stream, SimpleMeterRegistry meters) {
         AppProps props = new AppProps();
         AppProps.Analysis ana = props.getAnalysis();
         ana.setApiKey("test-key");
@@ -106,7 +114,37 @@ class SpringAiResearchLlmTest {
         agent.setSupportsStream(stream);
         agent.setSupportsStreamUsage(true);
 
-        return new SpringAiResearchLlm(props, MAPPER, new LlmKey(props, MAPPER));
+        return new SpringAiResearchLlm(new LlmProfile(props, new LlmKey(props, MAPPER)),
+                new AiMetrics(meters));
+    }
+
+    @Test
+    @DisplayName("每次 chat 落一次 cls.llm.call{op=agent}，失败那一次也要落")
+    void recordsLlmCallMeter() throws Exception {
+        SimpleMeterRegistry meters = new SimpleMeterRegistry();
+        try (Stub stub = new Stub("text-only.sse", "text/event-stream")) {
+            llm(stub, true, meters).chat(messages(), null, d -> { });
+            assertThat(meters.find(AiMetrics.LLM_CALL).tag("op", AiMetrics.OP_AGENT)
+                    .timer().count())
+                    .as("一次 chat = 一次模型请求")
+                    .isEqualTo(1);
+        }
+
+        // 端口没人监听 → chat 抛异常，但请求已经发出去了：不记的话「失败率」永远是 0
+        SimpleMeterRegistry failing = new SimpleMeterRegistry();
+        AppProps props = new AppProps();
+        props.getAnalysis().setApiKey("test-key");
+        props.getAnalysis().setBaseUrl("http://127.0.0.1:1");
+        props.getAgent().setProvider("deepseek");
+        props.getAgent().setSupportsStream(false);
+        props.getAgent().setTimeoutMs(2_000);
+        SpringAiResearchLlm broken = new SpringAiResearchLlm(
+                new LlmProfile(props, new LlmKey(props, MAPPER)), new AiMetrics(failing));
+        assertThatCode(() -> broken.chat(messages(), null, d -> { }))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(failing.find(AiMetrics.LLM_CALL).tag("op", AiMetrics.OP_AGENT).timer().count())
+                .as("停表在 finally：超时/网络错也计入耗时")
+                .isEqualTo(1);
     }
 
     private List<ResearchLlm.Message> messages() {

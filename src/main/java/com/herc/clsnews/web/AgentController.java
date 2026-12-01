@@ -1,16 +1,16 @@
 package com.herc.clsnews.web;
 
-import com.herc.clsnews.agent.AgentException;
+import com.herc.clsnews.error.ApiException;
 import com.herc.clsnews.agent.AgentGate;
 import com.herc.clsnews.agent.AgentResearchService;
 import com.herc.clsnews.agent.AgentRunStore;
 import com.herc.clsnews.agent.Proc;
 import com.herc.clsnews.agent.ProviderCaps;
+import com.herc.clsnews.agent.ProviderProber;
 import com.herc.clsnews.agent.Step;
 import com.herc.clsnews.config.AppProps;
 import jakarta.servlet.http.HttpServletRequest;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,8 +22,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.time.Clock;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,23 +34,26 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @RestController
 @RequestMapping("/api/agent")
+@Slf4j
 public class AgentController {
-
-    private static final Logger log = LoggerFactory.getLogger(AgentController.class);
 
     private final AppProps props;
     private final AgentStreams streams;
     private final AgentResearchService research;
     private final AgentRunStore runs;
     private final AgentGate gate;
+    private final Clock clock;
+    private final ProviderProber prober;
 
     public AgentController(AppProps props, AgentStreams streams, AgentResearchService research,
-                           AgentRunStore runs, AgentGate gate) {
+                           AgentRunStore runs, AgentGate gate, Clock clock, ProviderProber prober) {
         this.props = props;
         this.streams = streams;
         this.research = research;
         this.runs = runs;
         this.gate = gate;
+        this.clock = clock;
+        this.prober = prober;
     }
 
     // ---------------------------------------------------------------- research
@@ -61,13 +64,9 @@ public class AgentController {
         String role = Roles.of(req);
         String question = body == null ? null : body.question();
         String threadId = body == null ? null : body.threadId();
-        try {
-            AgentResearchService.Result r = research.ask(question, threadId, actorOf(req, role),
-                    Roles.agentCapOf(role, props), Proc.NOOP);
-            return ResponseEntity.ok(viewResearch(r));
-        } catch (AgentException e) {
-            return error(e);
-        }
+        AgentResearchService.Result r = research.ask(question, threadId, actorOf(req, role),
+                Roles.agentCapOf(role, props), Proc.NOOP);
+        return ResponseEntity.ok(viewResearch(r));
     }
 
     @PostMapping("/research/stream")
@@ -79,14 +78,11 @@ public class AgentController {
         String actor = actorOf(req, role);
         Integer cap = Roles.agentCapOf(role, props);
 
-        try {
-            if (!research.llmReady()) {
-                return error(new AgentException(503, "NOT_READY", "模型未就绪，检查 API key 是否配置"));
-            }
-            research.preflight(actor, cap);
-        } catch (AgentException e) {
-            return error(e);
+        // 还没开流，异常交给统一出口映射成 JSON（开流之后就只能推事件了）
+        if (!research.llmReady()) {
+            throw new ApiException(503, "NOT_READY", "模型未就绪，检查 API key 是否配置");
         }
+        research.preflight(actor, cap);
 
         // 多轮工具调用意味着多次模型往返，时间上限要比单次调用宽
         SseEmitter emitter = new SseEmitter(props.getAgent().getTimeoutMs() * 4 + 20_000L);
@@ -118,7 +114,7 @@ public class AgentController {
                 AgentResearchService.Result r = research.ask(question, threadId, actor, cap, sink);
                 push(emitter, closed, SseEmitter.event().name("done")
                         .data(viewResearch(r), MediaType.APPLICATION_JSON));
-            } catch (AgentException e) {
+            } catch (ApiException e) {
                 log.info("自由提问流式中止 code={}：{}", e.code(), e.getMessage());
                 push(emitter, closed, SseEmitter.event().name("error").data(
                         Map.of("code", e.code(), "error", String.valueOf(e.getMessage())),
@@ -142,7 +138,7 @@ public class AgentController {
             closed.set(true);
             try { emitter.complete(); } catch (Exception ignored) { }
             log.warn("问答线程池已满，拒绝一个请求");
-            return error(new AgentException(429, "BUSY", "同时在线的提问太多，稍后再试"));
+            throw new ApiException(429, "BUSY", "同时在线的提问太多，稍后再试");
         }
         return emitter;
     }
@@ -247,30 +243,29 @@ public class AgentController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("provider", caps.provider());
         body.put("model", research.modelName());
-        body.put("modelClient", research.clientName());
         body.put("researchReady", props.getAgent().isEnabled() && research.llmReady() && caps.canResearch());
         body.put("caps", caps);
-        body.put("probe", research.lastProbe());
+        body.put("probe", prober.lastProbe());
         return body;
     }
 
     @PostMapping("/provider/probe")
     public ResponseEntity<?> providerProbe(HttpServletRequest req) {
         if (!BasicAuthFilter.ROLE_RW.equals(Roles.of(req))) {
-            return error(new AgentException(403, "FORBIDDEN", "只有可写账号能触发探针（会花一次模型调用）"));
+            throw new ApiException(403, "FORBIDDEN", "只有可写账号能触发探针（会花一次模型调用）");
         }
-        return ResponseEntity.ok(research.probeTools());
+        return ResponseEntity.ok(prober.probeTools());
     }
 
     // 用量看板：额度是软的（检查与执行之间有窗口），真正要知道的是「今天花了多少」
     @GetMapping("/usage")
     public ResponseEntity<?> usage(HttpServletRequest req) {
         if (!BasicAuthFilter.ROLE_RW.equals(Roles.of(req))) {
-            return error(new AgentException(403, "FORBIDDEN", "只有可写账号能看用量"));
+            throw new ApiException(403, "FORBIDDEN", "只有可写账号能看用量");
         }
-        ZoneId zone = ZoneId.of("Asia/Shanghai");
-        LocalDate today = LocalDate.now(zone);
-        long dayStart = today.atStartOfDay(zone).toEpochSecond();
+        // 和问答配额同一本账：日切跟着 app.timezone，不在这里再硬编一个时区
+        LocalDate today = LocalDate.now(clock);
+        long dayStart = today.atStartOfDay(clock.getZone()).toEpochSecond();
 
         long attempts = 0;
         long ok = 0;
@@ -336,13 +331,5 @@ public class AgentController {
             return String.valueOf(u);
         }
         return BasicAuthFilter.ROLE_RW.equals(role) ? "anonymous" : role;
-    }
-
-    private static ResponseEntity<?> error(AgentException e) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error", e.getMessage());
-        // 前端据此区分"等几秒再来"（BUSY）、"去改配置"（NOT_READY）、"今天别点了"（CAPPED）
-        body.put("code", e.code());
-        return ResponseEntity.status(e.status()).body(body);
     }
 }

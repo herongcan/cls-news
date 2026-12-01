@@ -2,6 +2,12 @@ server:
   port: 8080
   compression:
     enabled: true
+  tomcat:
+    mbeanregistry:
+      # 指标行里的 threads=33(busy 0) 依赖它。Boot 默认把 Tomcat 的 MBean 注册表关掉，
+      # 关着时 tomcat.threads.busy 根本不注册，那一格只能显示 ? —— 实测踩过：
+      # 不加这行，行里永远写着 busy ?
+      enabled: true
 
 spring:
   application:
@@ -28,8 +34,13 @@ spring:
     default-property-inclusion: non_null
 
 app:
-  # cls-api = 真实抓取；mock = 假数据（断网时看界面用）
+  # 可选：cls-api = 真实抓取；mock = 假数据（断网时看界面用）
+  # 实现自己声明 id（NewsSource#id），写错会在启动期报「没有对应实现」并列出可用值
   source: cls-api
+
+  # 业务时区：日切、配额、时间展示都以它为准。别改成 UTC 再指望各接口自己换算 ——
+  # 「分析今日额度」和「问答今日额度」必须落在同一个 0 点上，否则两本账对不上
+  timezone: ${APP_TIMEZONE:Asia/Shanghai}
 
   # 抓取间隔。财联社电报约 30 条/小时，90 秒一轮足够，且更礼貌
   # 服务器上想调频不用改文件、重建镜像，改环境变量重启即可
@@ -48,7 +59,8 @@ app:
     # 为什么默认手动：采集约 550 条/天，全自动等于把没人在意的那一半也送去模型；
     # 且队列从旧往新跑，首屏最新的几条反而最后才被分析，看起来像随机漏分析。
     auto: false
-    provider: deepseek    # deepseek | stub
+    # 可选：deepseek | stub。同上，写错启动期就失败，不会静默退回 stub
+    provider: deepseek
     # 手动模式下这个上限是防误触的保险，不是日常约束；超限会明确报 429，不再静默跳过
     daily-cap: 300
 
@@ -94,11 +106,6 @@ app:
     # 这里配了仍然生效并打 WARN，换 key 请改 analysis.api-key —— 两边各配一份时
     # 会出现「分析能用、问答 401」这种两处代码看起来都对的问题
     api-key: ""
-
-    # 模型客户端实现。legacy = DeepSeekResearchLlm（手写 HTTP），spring-ai = OpenAiChatModel。
-    # 默认 spring-ai：20 组成对实测三项指标达标后于 2026-11-30 切换。
-    # 回滚设 APP_AGENT_MODEL_CLIENT=legacy 重启，run 与会话记录两种实现通用。
-    model-client: ${APP_AGENT_MODEL_CLIENT:spring-ai}
 
     # ---- 供应商能力（见 ProviderCaps）----
     # 换渠道只改这一组配置，不动代码。协议约定都是 OpenAI /chat/completions 兼容，
@@ -156,6 +163,13 @@ app:
     user-agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     referer: "https://www.cls.cn/telegraph"
 
+  # 控制台指标摘要：每 5 分钟一行 METRICS，带堆/线程/cpu/gc/请求/连接池/uptime 与两次之间的增量。
+  # 只在启动期读，改了要重启 —— 刻意不做热关接口，少一条运维面。
+  # 不出现在 /actuator/metrics 之外的地方，也不需要 Bearer：它就是给 docker logs 翻的。
+  metrics:
+    enabled: ${APP_METRICS_ENABLED:true}
+    interval-ms: ${APP_METRICS_INTERVAL_MS:300000}
+
   # 访问控制。本机自己用可以关；一旦放到公网必须打开。
   # 为什么必须：这个工具按「只自己看」的口径存了全文，无鉴权放到公网
   # 等于做一个公开的财联社转贴站，版权风险是立刻兑现的，不是理论问题。
@@ -203,12 +217,16 @@ app:
 logging:
   level:
     com.herc.clsnews: INFO
+    org.springframework.jdbc.core: INFO
   pattern:
     # 带日期：上线后日志要跨天留存，只有 HH:mm:ss 无法定位是哪天出的问题
     console: "%d{yyyy-MM-dd HH:mm:ss} %-5level %-28logger{0} - %msg%n"
 
 # 运维观测。只开 health 与 metrics：env / configprops 会把密钥和全部配置吐出来，
 # 而 /actuator/** 由 BasicAuthFilter 统一要求 Bearer，任何角色都能 GET，别往里加。
+# 当前没有调用方：健康检查一律看 /healthz（真查库、失败给 503），metrics 没有抓取端。
+# 留着是给以后接 Prometheus 占位。判断服务是否正常，不要看 /actuator/health ——
+# 它是 show-details: never 的常数 UP，磁盘写满、库被删时照样绿。
 management:
   endpoints:
     web:

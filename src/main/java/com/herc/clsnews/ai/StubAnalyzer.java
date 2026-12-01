@@ -1,16 +1,26 @@
 package com.herc.clsnews.ai;
 
 import com.herc.clsnews.model.News;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+/**
+ * 占位实现：{@code app.analysis.provider=stub}（也是留空时的缺省值）。
+ *
+ * <p>它的存在意义是让「没配模型」这件事以「点了分析会报错」的形式出现，而不是
+ * 启动期找不到 Bean。所以它不需要 key，也不该被装配点当成故障播报。
+ */
 @Component
-@ConditionalOnProperty(prefix = "app.analysis", name = "provider", havingValue = "stub", matchIfMissing = true)
+@Slf4j
 public class StubAnalyzer implements Analyzer {
 
-    private static final Logger log = LoggerFactory.getLogger(StubAnalyzer.class);
+    /** 配置留空时用它。 */
+    public static final String ID = "stub";
+
+    @Override
+    public String id() {
+        return ID;
+    }
 
     @Override
     public AnalysisResult analyze(News news) {

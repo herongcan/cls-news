@@ -13,22 +13,9 @@ public interface ResearchLlm {
         return chat(messages, tools);
     }
 
-    default ProviderProbe probeTools() {
-        return null;
-    }
-
-    default ProviderProbe lastProbe() {
-        return null;
-    }
-
     boolean ready();
 
     String modelName();
-
-    // 新实现必须覆盖：这个值会出现在 /api/agent/provider，用于判断线上真正跑的是哪套
-    default String clientName() {
-        return "legacy";
-    }
 
     record Turn(String content, List<ToolCall> toolCalls,
                 int tokensIn, int tokensOut, long latencyMs) {

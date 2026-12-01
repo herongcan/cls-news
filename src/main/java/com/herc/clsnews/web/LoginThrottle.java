@@ -1,8 +1,7 @@
 package com.herc.clsnews.web;
 
 import com.herc.clsnews.config.AppProps;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -14,9 +13,8 @@ import java.util.function.LongSupplier;
 
 @Component
 @ConditionalOnProperty(prefix = "app.security", name = "enabled", havingValue = "true")
+@Slf4j
 public class LoginThrottle {
-
-    private static final Logger log = LoggerFactory.getLogger(LoginThrottle.class);
 
     public record Decision(boolean allowed, long retryAfterSec) {
         static final Decision OK = new Decision(true, 0);

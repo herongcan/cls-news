@@ -1,0 +1,83 @@
+[
+  {
+    "name": "latest_news",
+    "description": "取财联社最新电报（按发布时间倒序）。用于回答「最近有什么消息 / 今天有什么大事」。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "description": "条数，默认 8，上限 30"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "search_news",
+    "description": "按关键词搜索历史电报（匹配标题和正文）。查某个公司、板块、事件的历次提及。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "description": "关键词，如「半导体」「降准」"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "条数，默认 8，上限 30"
+        },
+        "before": {
+          "type": "integer",
+          "description": "游标：上一页返回的 nextBefore，用于翻下一页"
+        }
+      },
+      "required": [
+        "q"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_news",
+    "description": "按 id 取单条电报的完整正文与已有分析结论。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "新闻 id，如 1312"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "news_stats",
+    "description": "采集与分析状态：总条数、待分析积压、已分析数。回答「数据新不新 / 积压多少」时用。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  }
+]

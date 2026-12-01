@@ -5,16 +5,25 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.herc.clsnews.agent.AgentGate;
 import com.herc.clsnews.agent.AgentResearchService;
 import com.herc.clsnews.agent.AgentRunStore;
+import com.herc.clsnews.agent.PromptComposer;
+import com.herc.clsnews.agent.ProviderProbe;
+import com.herc.clsnews.agent.ProviderProber;
 import com.herc.clsnews.agent.ResearchLlm;
 import com.herc.clsnews.agent.ToolRegistry;
+import com.herc.clsnews.agent.tool.GetNewsTool;
+import com.herc.clsnews.agent.tool.LatestNewsTool;
+import com.herc.clsnews.agent.tool.NewsStatsTool;
+import com.herc.clsnews.agent.tool.NewsToolRenderer;
+import com.herc.clsnews.agent.tool.SearchNewsTool;
 import com.herc.clsnews.config.AppProps;
-import com.herc.clsnews.rag.RagSearchService;
+import com.herc.clsnews.metrics.AiMetrics;
 import com.herc.clsnews.store.NewsStore;
 import com.herc.clsnews.support.TestDb;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -27,7 +36,10 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import com.herc.clsnews.support.TestClock;
+import com.herc.clsnews.support.TestViews;
 
 class AgentApiTest {
 
@@ -47,16 +59,27 @@ class AgentApiTest {
         props.getAgent().setEnabled(true);
         props.getAgent().setDailyCap(100);
         runs = new AgentRunStore(jdbc);
+        // 探针要发真 HTTP，这里只关心 HTTP 层，打桩即可
+        ProviderProber prober = mock(ProviderProber.class);
+        when(prober.lastProbe()).thenReturn(ProviderProbe.never());
         mvc = MockMvcBuilders
                 .standaloneSetup(new AgentController(props, new AgentStreams(),
-                        researchService(), runs, new AgentGate(props)))
+                        researchService(), runs, new AgentGate(props), TestClock.cst(), prober))
+                .setControllerAdvice(new ApiExceptionHandler())
                 .build();
     }
 
     private AgentResearchService researchService() {
-        return new AgentResearchService(runs, new FakeResearchLlm(),
-                new ToolRegistry(new NewsStore(jdbc), mapper, mock(RagSearchService.class), props),
-                props, mapper, new AgentGate(props));
+        NewsToolRenderer renderer = new NewsToolRenderer(TestClock.cst(), TestViews.factory());
+        NewsStore store = new NewsStore(jdbc);
+        ToolRegistry tools = new ToolRegistry(List.of(
+                new LatestNewsTool(store, renderer),
+                new SearchNewsTool(store, renderer),
+                new GetNewsTool(store, renderer),
+                new NewsStatsTool(store)), mapper);
+        return new AgentResearchService(runs, new FakeResearchLlm(), tools,
+                new PromptComposer(tools), props, mapper, new AgentGate(props), TestClock.cst(),
+                new AiMetrics(new SimpleMeterRegistry()));
     }
 
     private record Resp(int status, JsonNode body) {

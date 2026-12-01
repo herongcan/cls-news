@@ -25,4 +25,15 @@ public final class Roles {
     public static String quotaActor(String role) {
         return BasicAuthFilter.ROLE_GUEST.equals(role) ? role : null;
     }
+
+    /**
+     * 页面上显示的「上限」：游客拿自己的额度，其余角色拿全站额度。
+     *
+     * <p>与 {@link #capOf} 的区别是它一定返回数字 —— {@code capOf} 返回 null 表示「这个角色
+     * 没有独立额度」，而展示层需要给一个具体数字，所以由调用方补上全站值作缺省。
+     */
+    public static int effectiveCap(String role, AppProps props, int fallback) {
+        Integer own = capOf(role, props);
+        return own == null ? fallback : own;
+    }
 }

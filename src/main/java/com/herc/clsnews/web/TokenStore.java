@@ -1,8 +1,7 @@
 package com.herc.clsnews.web;
 
 import com.herc.clsnews.config.AppProps;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -18,9 +17,8 @@ import java.util.List;
 
 @Component
 @ConditionalOnProperty(prefix = "app.security", name = "enabled", havingValue = "true")
+@Slf4j
 public class TokenStore {
-
-    private static final Logger log = LoggerFactory.getLogger(TokenStore.class);
 
     private static final int TOKEN_BYTES = 32;
 

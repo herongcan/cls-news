@@ -7,8 +7,8 @@ import com.herc.clsnews.model.News;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,20 +21,21 @@ final class PromptTemplate {
             Pattern.compile("^##\\s+(\\S+)\\s*$(.*?)(?=^##\\s|\\z)", Pattern.MULTILINE | Pattern.DOTALL);
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{(\\w+)}}");
 
-    private static final DateTimeFormatter TIME_FMT =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"));
-
     private static final int MAX_CONTENT_CHARS = 1500;
 
     private final String system;
     private final String user;
+    private final DateTimeFormatter timeFmt;
 
-    private PromptTemplate(String system, String user) {
+    private PromptTemplate(String system, String user, DateTimeFormatter timeFmt) {
         this.system = system;
         this.user = user;
+        this.timeFmt = timeFmt;
     }
 
-    static PromptTemplate load(String classpath) {
+    static PromptTemplate load(String classpath, Clock clock) {
+        DateTimeFormatter timeFmt =
+                DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(clock.getZone());
         String md;
         try (InputStream in = PromptTemplate.class.getClassLoader().getResourceAsStream(classpath)) {
             if (in == null) {
@@ -59,7 +60,7 @@ final class PromptTemplate {
         if (system == null || user == null) {
             throw new IllegalStateException("提示词文件缺少 `## System` 或 `## User` 段：" + classpath);
         }
-        return new PromptTemplate(system, user);
+        return new PromptTemplate(system, user, timeFmt);
     }
 
     String system() {
@@ -70,7 +71,7 @@ final class PromptTemplate {
         String raw = news.content() == null ? "" : news.content();
         final String content = raw.length() > MAX_CONTENT_CHARS ? raw.substring(0, MAX_CONTENT_CHARS) : raw;
         String body = PLACEHOLDER.matcher(user).replaceAll(r -> switch (r.group(1)) {
-            case "publishTime" -> Matcher.quoteReplacement(TIME_FMT.format(Instant.ofEpochSecond(news.publishTime())));
+            case "publishTime" -> Matcher.quoteReplacement(timeFmt.format(Instant.ofEpochSecond(news.publishTime())));
             case "level" -> Matcher.quoteReplacement(news.level() == null || news.level().isBlank() ? "C" : news.level());
             case "stocks" -> Matcher.quoteReplacement(stocksText(news.stocksJson()));
             case "content" -> Matcher.quoteReplacement(content);

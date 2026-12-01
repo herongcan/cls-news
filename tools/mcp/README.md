@@ -8,6 +8,10 @@
 Codex ──stdio(管道)──> cls-mcp.mjs ──HTTP GET + Basic──> cls-news(8.136.19.57:8080)
 ```
 
+工具清单不在 `cls-mcp.mjs` 里，而在同目录的 `tools.json`：由后端 `@Tool` 注解生成
+（`McpToolsManifestTest` 负责生成、并在注解变了却没重新生成时让测试失败）。
+所以注册前 `tools.json` 必须和 `cls-mcp.mjs` 一起拷过去，缺了会直接启动失败并提示怎么生成。
+
 ## 为什么是独立进程，而不是让 Spring Boot 自己当 MCP server
 
 | 方案                             | 代价                                                         |

@@ -1,8 +1,7 @@
 package com.herc.clsnews.web;
 
 import com.herc.clsnews.config.AppProps;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -11,9 +10,8 @@ import java.util.Map;
 import java.util.function.LongSupplier;
 
 @Component
+@Slf4j
 public class SearchThrottle {
-
-    private static final Logger log = LoggerFactory.getLogger(SearchThrottle.class);
 
     public record Decision(boolean allowed, long retryAfterSec) {
         static final Decision OK = new Decision(true, 0);

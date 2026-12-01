@@ -15,6 +15,9 @@
  *  3. **输出要截断**。工具结果会原样进模型上下文，一条正文 2000 字、一次 30 条，
  *     就是 6 万字，直接挤掉真正有用的对话。
  *
+ * 工具清单不在这里写：`tools.json` 由后端注解生成（见 agent/McpToolsManifestTest），
+ * 本文件只负责执行。手抄第二份 schema 的下场是注解改了、清单没改，模型照着过时参数调。
+ *
  * 为什么用 node:http 而不是 fetch：
  * Codex 启动 MCP 子进程时用的 `node` 来自 **它自己继承的 PATH**，和你终端里的
  * 不是同一个。实测这台机器上 `which node` 是 v22（WorkBuddy 自带），而 Codex
@@ -32,6 +35,11 @@
 
 import http from 'node:http';
 import https from 'node:https';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
 
 
 const BASE = (process.env.CLS_BASE || 'http://127.0.0.1:8080').replace(/\/+$/, '');
@@ -194,52 +202,36 @@ function clip(text) {
 
 // ---------- 工具定义 ----------
 
-const TOOLS = [
-  {
-    name: 'latest_news',
-    description: '取财联社最新电报（按发布时间倒序）。用于回答「最近有什么消息 / 今天有什么大事」。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        limit: { type: 'integer', minimum: 1, maximum: 30, description: '条数，默认 8，上限 30' },
-      },
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  {
-    name: 'search_news',
-    description: '按关键词搜索历史电报（匹配标题和正文）。查某个公司、板块、事件的历次提及。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        q: { type: 'string', minLength: 1, maxLength: 50, description: '关键词，如「半导体」「降准」' },
-        limit: { type: 'integer', minimum: 1, maximum: 30, description: '条数，默认 8' },
-        before: { type: 'integer', description: '游标：上一页返回的 nextBefore，用于翻下一页' },
-      },
-      required: ['q'],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  {
-    name: 'get_news',
-    description: '按 id 取单条电报的完整正文与已有分析结论。',
-    inputSchema: {
-      type: 'object',
-      properties: { id: { type: 'integer', minimum: 1, description: '新闻 id，如 1312' } },
-      required: ['id'],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  {
-    name: 'news_stats',
-    description: '采集与分析状态：总条数、待分析积压、已分析数、失败数、最近一次抓取是否正常。回答「数据新不新 / 积压多少」时用。',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-];
+/**
+ * 读同目录的 tools.json —— 它由后端注解决定（`agent/McpToolsManifestTest` 负责生成并在
+ * 偏差时报错），这里只当消费者。缺失时直接退出而不是降级成空清单：空清单会让客户端
+ * 显示「已连接、零工具」，比启动失败更难查。
+ */
+function loadTools() {
+  const file = join(HERE, 'tools.json');
+  let raw;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (e) {
+    log(`读不到工具清单 ${file}：${e.code || e.message}`);
+    log('先在仓库根目录运行 ./mvnw test -Dtest=McpToolsManifestTest -DupdateMcpTools=true');
+    process.exit(1);
+  }
+  let tools;
+  try {
+    tools = JSON.parse(raw);
+  } catch {
+    log(`工具清单不是合法 JSON：${file}`);
+    process.exit(1);
+  }
+  if (!Array.isArray(tools) || tools.length === 0) {
+    log(`工具清单为空或格式不对：${file}`);
+    process.exit(1);
+  }
+  return tools;
+}
+
+const TOOLS = loadTools();
 
 // ---------- 工具实现 ----------
 
@@ -363,7 +355,7 @@ function main() {
   }
   // 打出版本和可执行文件路径：Codex 用的 node 常和你终端里的不是同一个，
   // 出问题时光看版本号就能判断是不是解析到了老版本
-  log(`启动 [node ${process.versions.node} @ ${process.execPath}]，目标 ${BASE}${AUTH ? '，已带凭证' : '，无凭证'}`);
+  log(`启动 [node ${process.versions.node} @ ${process.execPath}]，目标 ${BASE}${AUTH ? '，已带凭证' : '，无凭证'}，工具 ${TOOLS.length} 个`);
 
   // stdin 关闭时不能立刻 exit：此刻可能还有工具调用在等 HTTP 回来，
   // 直接退会把结果丢掉（客户端表现为「工具无响应」，且日志里什么都没有）。

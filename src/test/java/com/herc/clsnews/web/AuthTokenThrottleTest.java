@@ -46,7 +46,8 @@ class AuthTokenThrottleTest {
         AccountStore accounts = new AccountStore(props);
         TokenStore tokens = new TokenStore(TestDb.create(dir), props);
         AuthController controller = new AuthController(accounts, tokens, new LoginThrottle(props), props);
-        mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new ApiExceptionHandler()).build();
     }
 
     private static String basic(String user, String pass) {

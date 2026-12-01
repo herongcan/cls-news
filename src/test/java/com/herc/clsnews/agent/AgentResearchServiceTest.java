@@ -1,11 +1,21 @@
 package com.herc.clsnews.agent;
 
+import com.herc.clsnews.error.ApiException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.herc.clsnews.agent.tool.GetNewsTool;
+import com.herc.clsnews.agent.tool.LatestNewsTool;
+import com.herc.clsnews.agent.tool.NewsStatsTool;
+import com.herc.clsnews.agent.tool.NewsToolRenderer;
+import com.herc.clsnews.agent.tool.RelatedNewsTool;
+import com.herc.clsnews.agent.tool.SearchNewsTool;
 import com.herc.clsnews.config.AppProps;
+import com.herc.clsnews.metrics.AiMetrics;
 import com.herc.clsnews.rag.RagSearchService;
 import com.herc.clsnews.support.TestDb;
 import com.herc.clsnews.store.NewsStore;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -18,10 +28,12 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import com.herc.clsnews.support.TestClock;
+import com.herc.clsnews.support.TestViews;
 
 class AgentResearchServiceTest {
 
@@ -43,8 +55,39 @@ class AgentResearchServiceTest {
         newsStore = new NewsStore(jdbc);
         llm = new FakeResearchLlm();
         service = new AgentResearchService(new AgentRunStore(jdbc), llm,
-                new ToolRegistry(newsStore, new ObjectMapper(), mock(RagSearchService.class), props),
-                props, new ObjectMapper(), new AgentGate(props));
+                registry(), composer(registry()), props, new ObjectMapper(), new AgentGate(props),
+                TestClock.cst(), metrics());
+    }
+
+    /** 每个用例一个独立 registry：计数是累加的，共用一个会让断言互相污染。 */
+    private static AiMetrics metrics() {
+        return new AiMetrics(new SimpleMeterRegistry());
+    }
+
+    /** 四个必装工具。语义检索那条单独在 ToolRegistryTest 里覆盖，这里不需要 RAG。 */
+    private ToolRegistry registry() {
+        NewsToolRenderer renderer = new NewsToolRenderer(TestClock.cst(), TestViews.factory());
+        return new ToolRegistry(List.of(
+                new LatestNewsTool(newsStore, renderer),
+                new SearchNewsTool(newsStore, renderer),
+                new GetNewsTool(newsStore, renderer),
+                new NewsStatsTool(newsStore)), new ObjectMapper());
+    }
+
+    /** 带上语义检索工具的注册表：提示词第 7/8 条应该随它出现。 */
+    private ToolRegistry registryWithRag() {
+        NewsToolRenderer renderer = new NewsToolRenderer(TestClock.cst(), TestViews.factory());
+        return new ToolRegistry(List.of(
+                new LatestNewsTool(newsStore, renderer),
+                new SearchNewsTool(newsStore, renderer),
+                new GetNewsTool(newsStore, renderer),
+                new NewsStatsTool(newsStore),
+                new RelatedNewsTool(newsStore, mock(RagSearchService.class), renderer)),
+                new ObjectMapper());
+    }
+
+    private PromptComposer composer(ToolRegistry tools) {
+        return new PromptComposer(tools);
     }
 
     private long seed(String title) {
@@ -126,7 +169,7 @@ class AgentResearchServiceTest {
                 new ResearchLlm.Turn("", List.of(), 10, 1, 10)
         ));
 
-        assertThrows(AgentException.class,
+        assertThrows(ApiException.class,
                 () -> service.ask("测试", null, "tester", null, Proc.NOOP));
         // 两次空转 + 一次兜底逼问，绝不会跑到 MAX_TOOL_ROUNDS 之后还在循环
         assertThat(llm.callCount()).isLessThanOrEqualTo(3);
@@ -145,7 +188,7 @@ class AgentResearchServiceTest {
 
         AgentResearchService.Result r = service.ask("查东西", null, "tester", null, Proc.NOOP);
 
-        assertEquals(AgentResearchService.MAX_TOOL_ROUNDS, r.rounds());
+        assertEquals(Rounds.MAX_TOOL_ROUNDS, r.rounds());
         assertThat(r.answer().text()).contains("最终结论");
         // 关键断言：收束那一轮 tools 必须是 null，否则模型会继续要工具
         assertThat(llm.lastTools()).isNull();
@@ -156,17 +199,17 @@ class AgentResearchServiceTest {
     void rejectsWhenProviderHasNoTools() {
         props.getAgent().setSupportsTools(false);
         AgentResearchService noTools = new AgentResearchService(
-                new AgentRunStore(jdbc), llm, new ToolRegistry(newsStore, new ObjectMapper(), mock(RagSearchService.class), props),
-                props, new ObjectMapper(), new AgentGate(props));
+                new AgentRunStore(jdbc), llm, registry(), composer(registry()),
+                props, new ObjectMapper(), new AgentGate(props), TestClock.cst(), metrics());
 
-        AgentException e = assertThrows(AgentException.class,
+        ApiException e = assertThrows(ApiException.class,
                 () -> noTools.ask("测试", null, "tester", null, Proc.NOOP));
         assertEquals(503, e.status());
         assertEquals("PROVIDER_NO_TOOLS", e.code());
         // 关键：没进循环、没落库、没调模型
         assertEquals(0, llm.callCount());
         // 开流前的门也要拦住（SSE 一开流就 200 了，之后只能塞事件里）
-        assertThrows(AgentException.class, () -> noTools.preflight("tester", null));
+        assertThrows(ApiException.class, () -> noTools.preflight("tester", null));
     }
 
     @Test
@@ -189,7 +232,7 @@ class AgentResearchServiceTest {
     @Test
     @DisplayName("空问题 400")
     void emptyQuestionRejected() {
-        assertThrows(AgentException.class, () -> service.ask("  ", null, "tester", null, Proc.NOOP));
+        assertThrows(ApiException.class, () -> service.ask("  ", null, "tester", null, Proc.NOOP));
         assertThat(llm.callCount()).isZero();
     }
 
@@ -256,7 +299,7 @@ class AgentResearchServiceTest {
         long id = seed("某条新闻");
         // 第一轮：模型连续空手 → 中止失败
         llm.script(List.of(new ResearchLlm.Turn("", List.of(), 10, 1, 10)));
-        assertThrows(AgentException.class,
+        assertThrows(ApiException.class,
                 () -> service.ask("注定失败的问题", "t1", "tester", null, Proc.NOOP));
 
         // 同一会话再问：记忆里不该出现那个失败的问题
@@ -266,19 +309,46 @@ class AgentResearchServiceTest {
     }
 
     @Test
-    @DisplayName("语义检索开关决定提示词里有没有相关性规则")
-    void systemPromptFollowsRagSwitch() {
-        // 代码默认值是开，这条要验「关掉时不出现」，必须先把开关压回去
-        props.getRag().setSearchEnabled(false);
+    @DisplayName("提示词里的工具清单跟着注册表走：没有语义检索工具就不介绍它")
+    void systemPromptFollowsRegisteredTools() {
+        // 只有 4 个基础工具：工具名进「你可以用工具（…）」那一行，且不该提 find_related_news
         llm.script(List.of(answer("答一。")));
         service.ask("第一问", null, "tester", null, Proc.NOOP);
-        assertThat(llm.lastSystem()).doesNotContain("find_related_news");
+        assertThat(llm.lastSystem())
+                .contains("latest_news / search_news / get_news / news_stats")
+                .doesNotContain("find_related_news");
 
-        props.getRag().setSearchEnabled(true);
+        // 换成带语义检索的注册表（等价于 app.rag.search-enabled=true）
+        ToolRegistry withRag = registryWithRag();
+        AgentResearchService ragService = new AgentResearchService(
+                new AgentRunStore(jdbc), llm, withRag, composer(withRag),
+                props, new ObjectMapper(), new AgentGate(props), TestClock.cst(), metrics());
         llm.script(List.of(answer("答二。")));
-        service.ask("第二问", null, "tester", null, Proc.NOOP);
+        ragService.ask("第二问", null, "tester", null, Proc.NOOP);
         // 提示词介绍了工具却没在 schema 里给出，或者反过来，都会让模型瞎试
         assertThat(llm.lastSystem()).contains("find_related_news").contains("只是语义相近");
+    }
+
+    @Test
+    @DisplayName("问答终态计数：成功记 ok，空回答记 fail，被额度/BUSY 挡下的不记")
+    void countsRunOutcomes() {
+        MeterRegistry reg = new SimpleMeterRegistry();
+        AgentResearchService svc = new AgentResearchService(new AgentRunStore(jdbc), llm,
+                registry(), composer(registry()), props, new ObjectMapper(), new AgentGate(props),
+                TestClock.cst(), new AiMetrics(reg));
+
+        llm.script(List.of(answer("降准落地，银行间流动性转松。")));
+        svc.ask("问一", null, "tester", null, Proc.NOOP);
+        assertThat(reg.counter(AiMetrics.AGENT_RUN, "result", "ok").count())
+                .as("成功只记一次，不是「几轮模型调用就记几次」")
+                .isEqualTo(1.0);
+
+        // 连「不带工具的强制作答」也是空的 → 502 EMPTY_ANSWER
+        llm.script(List.of(answer("")));
+        assertThrows(ApiException.class, () -> svc.ask("问二", null, "tester", null, Proc.NOOP));
+        assertThat(reg.counter(AiMetrics.AGENT_RUN, "result", "fail").count())
+                .as("失败也要记：失败路径同样烧了最多 4 轮 token")
+                .isEqualTo(1.0);
     }
 
     // ---------------------------------------------------------------- 假模型
@@ -301,7 +371,7 @@ class AgentResearchServiceTest {
 
         props.getAgent().setDailyAttemptCap(1);
 
-        AgentException e = assertThrows(AgentException.class,
+        ApiException e = assertThrows(ApiException.class,
                 () -> service.ask("再问一次", null, "tester", null, Proc.NOOP));
         assertEquals(429, e.status());
         assertEquals("CAPPED", e.code());
@@ -317,12 +387,11 @@ class AgentResearchServiceTest {
         one.getAgent().setMaxConcurrent(1);
         AgentGate gate = new AgentGate(one);
         AgentResearchService gated = new AgentResearchService(
-                new AgentRunStore(jdbc), llm,
-                new ToolRegistry(newsStore, new ObjectMapper(), mock(RagSearchService.class), one),
-                one, new ObjectMapper(), gate);
+                new AgentRunStore(jdbc), llm, registry(), composer(registry()),
+                one, new ObjectMapper(), gate, TestClock.cst(), metrics());
 
         assertThat(gate.tryEnter()).isTrue();
-        AgentException e = assertThrows(AgentException.class,
+        ApiException e = assertThrows(ApiException.class,
                 () -> gated.ask("并发问题", null, "tester", null, Proc.NOOP));
         assertEquals(429, e.status());
         assertEquals("BUSY", e.code());

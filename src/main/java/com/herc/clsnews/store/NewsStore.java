@@ -2,8 +2,7 @@ package com.herc.clsnews.store;
 
 import com.herc.clsnews.model.News;
 import com.herc.clsnews.model.RawItem;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -17,11 +16,10 @@ import java.util.Map;
 import java.util.Optional;
 
 @Repository
+@Slf4j
 public class NewsStore {
 
     private static final RowMapper<News> MAP = NewsStore::map;
-
-    private static final Logger log = LoggerFactory.getLogger(NewsStore.class);
 
     private final JdbcTemplate jdbc;
 

@@ -1,8 +1,7 @@
 package com.herc.clsnews.rag;
 
 import com.herc.clsnews.config.AppProps;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.MetadataMode;
 import org.springframework.ai.embedding.Embedding;
 import org.springframework.ai.embedding.EmbeddingResponse;
@@ -23,9 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Component
+@Slf4j
 public class EmbeddingClient {
-
-    private static final Logger log = LoggerFactory.getLogger(EmbeddingClient.class);
 
     private final AppProps.Rag.Embedding cfg;
 

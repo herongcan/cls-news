@@ -1,10 +1,11 @@
 package com.herc.clsnews.ai;
 
+import com.herc.clsnews.support.TestAnalysis;
+import com.herc.clsnews.error.ApiException;
 import com.herc.clsnews.config.AppProps;
 import com.herc.clsnews.model.News;
 import com.herc.clsnews.store.NewsStore;
 import com.herc.clsnews.support.TestDb;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.herc.clsnews.support.TestClock;
 
 class AnalysisCopyTest {
 
@@ -26,6 +28,11 @@ class AnalysisCopyTest {
     private long newsId;
 
     private static final Analyzer NOT_READY = new Analyzer() {
+        @Override
+        public String id() {
+            return "not-ready";
+        }
+
         @Override
         public AnalysisResult analyze(News news) {
             throw new AssertionError("不该走到调用模型这一步");
@@ -52,14 +59,14 @@ class AnalysisCopyTest {
     }
 
     private AnalysisService service(Analyzer analyzer) {
-        return new AnalysisService(store, analyzer, props, new ObjectMapper());
+        return TestAnalysis.service(store, analyzer, props, TestClock.cst());
     }
 
     @Test
     @DisplayName("模型没就绪：给人看的是人话，配置项名不外泄")
     void notReadySpeaksHuman() {
         assertThatThrownBy(() -> service(NOT_READY).analyzeNews(newsId, false, "rw", null))
-                .isInstanceOfSatisfying(AnalysisException.class, e -> {
+                .isInstanceOfSatisfying(ApiException.class, e -> {
                     // code 留给脚本判断，文案留给人看，两者不能混用
                     assertThat(e.code()).isEqualTo("NOT_READY");
                     assertThat(e.status()).isEqualTo(503);
@@ -79,7 +86,7 @@ class AnalysisCopyTest {
         props.getAnalysis().setEnabled(false);
 
         assertThatThrownBy(() -> service(NOT_READY).analyzeNews(newsId, false, "rw", null))
-                .isInstanceOfSatisfying(AnalysisException.class, e -> {
+                .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.code()).isEqualTo("DISABLED");
                     assertThat(e.getMessage()).doesNotContain("app.").doesNotContain("enabled");
                     assertThat(e.getMessage()).isEqualTo("分析功能已暂停");
@@ -93,6 +100,11 @@ class AnalysisCopyTest {
         // 必须用 ready 的模型：NOT_READY 的判断在配额之前，用它会先撞上 NOT_READY
         Analyzer ready = new Analyzer() {
             @Override
+            public String id() {
+                return "ready";
+            }
+
+            @Override
             public AnalysisResult analyze(News news) {
                 throw new AssertionError("额度这一关就该拦住，不该走到调用");
             }
@@ -104,7 +116,7 @@ class AnalysisCopyTest {
         };
 
         assertThatThrownBy(() -> service(ready).analyzeNews(newsId, false, "rw", null))
-                .isInstanceOfSatisfying(AnalysisException.class, e -> {
+                .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.code()).isEqualTo("CAPPED");
                     assertThat(e.getMessage()).contains("上限");
                     assertThat(e.getMessage()).doesNotContain("app.").doesNotContain("daily-cap");
@@ -115,6 +127,11 @@ class AnalysisCopyTest {
     @DisplayName("模型报错：不把上游异常原文铺到页面上")
     void modelErrorSpeaksHuman() {
         Analyzer broken = new Analyzer() {
+            @Override
+            public String id() {
+                return "broken";
+            }
+
             @Override
             public AnalysisResult analyze(News news) throws Exception {
                 // 真实世界里这里长这样：Read timed out / 上游 401 的 JSON 片段
@@ -128,7 +145,7 @@ class AnalysisCopyTest {
         };
 
         assertThatThrownBy(() -> service(broken).analyzeNews(newsId, false, "rw", null))
-                .isInstanceOfSatisfying(AnalysisException.class, e -> {
+                .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.code()).isEqualTo("MODEL_ERROR");
                     assertThat(e.getMessage()).doesNotContain("Read timed out").doesNotContain("Exception");
                     assertThat(e.getMessage()).isEqualTo("模型返回异常，稍后再试");

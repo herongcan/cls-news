@@ -1,22 +1,20 @@
 package com.herc.clsnews.store;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.time.Clock;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
 @Repository
+@Slf4j
 public class VisitStore {
-
-    private static final Logger log = LoggerFactory.getLogger(VisitStore.class);
 
     private static final int IP_MAX_LEN = 64;
 
@@ -24,15 +22,17 @@ public class VisitStore {
     private static final String KEY_IP = "ip:";
 
     private final JdbcTemplate jdbc;
+    private final Clock clock;
 
-    public VisitStore(JdbcTemplate jdbc) {
+    public VisitStore(JdbcTemplate jdbc, Clock clock) {
         this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void migrateLegacyVisit() {
         try {
-            String today = LocalDate.now(ZoneId.systemDefault()).toString();
+            String today = LocalDate.now(clock).toString();
             int n = jdbc.update("""
                     INSERT OR IGNORE INTO visitor (k, day, ip, vid, first_ts, last_ts, hits)
                     SELECT 'ip:' || ip, day, ip, NULL, first_ts, last_ts, hits

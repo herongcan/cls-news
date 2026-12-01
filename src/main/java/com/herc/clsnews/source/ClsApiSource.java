@@ -4,9 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.herc.clsnews.config.AppProps;
 import com.herc.clsnews.model.RawItem;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -26,10 +24,12 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 @Component
-@ConditionalOnProperty(name = "app.source", havingValue = "cls-api", matchIfMissing = true)
+@Slf4j
 public class ClsApiSource implements NewsSource {
 
-    private static final Logger log = LoggerFactory.getLogger(ClsApiSource.class);
+    /** 配置留空或写这个值时走真实抓取（原来 matchIfMissing=true 的语义）。 */
+    public static final String ID = "cls-api";
+
     private static final String ENDPOINT = "https://www.cls.cn/v1/roll/get_roll_list";
     private static final int PAGE_SIZE = 50;
 
@@ -47,7 +47,12 @@ public class ClsApiSource implements NewsSource {
     }
 
     @Override
-    public String name() {
+    public String id() {
+        return ID;
+    }
+
+    @Override
+    public String label() {
         return "cls.cn /v1/roll/get_roll_list";
     }
 

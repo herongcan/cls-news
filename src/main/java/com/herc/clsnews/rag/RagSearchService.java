@@ -3,13 +3,12 @@ package com.herc.clsnews.rag;
 import com.herc.clsnews.config.AppProps;
 import com.herc.clsnews.model.News;
 import com.herc.clsnews.store.NewsStore;
-import com.herc.clsnews.web.LikePattern;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.herc.clsnews.store.LikePattern;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -18,11 +17,8 @@ import java.util.List;
 import java.util.Map;
 
 @Service
+@Slf4j
 public class RagSearchService {
-
-    private static final Logger log = LoggerFactory.getLogger(RagSearchService.class);
-
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     // RRF 的经验常数：60 让两路的第 1 名和第 10 名差距不至于失控
     private static final int RRF_K = 60;
@@ -55,12 +51,15 @@ public class RagSearchService {
     private final NewsStore store;
     private final EmbeddingClient embedding;
     private final VectorSearch vectors;
+    private final Clock clock;
 
-    public RagSearchService(AppProps props, NewsStore store, EmbeddingClient embedding, VectorSearch vectors) {
+    public RagSearchService(AppProps props, NewsStore store, EmbeddingClient embedding,
+                            VectorSearch vectors, Clock clock) {
         this.cfg = props.getRag();
         this.store = store;
         this.embedding = embedding;
         this.vectors = vectors;
+        this.clock = clock;
     }
 
     public Result search(String q, LocalDate from, LocalDate to, int limit, String mode) {
@@ -70,13 +69,13 @@ public class RagSearchService {
         }
         query = query.length() > 50 ? query.substring(0, 50) : query;
 
-        LocalDate toDate = to != null ? to : LocalDate.now(ZONE);
+        LocalDate toDate = to != null ? to : LocalDate.now(clock);
         LocalDate fromDate = from != null ? from : toDate.minusDays(Math.max(cfg.getDefaultDays(), 1) - 1L);
         if (fromDate.isAfter(toDate)) {
             return new Result(List.of(), false, "起始日期晚于结束日期");
         }
-        long fromTs = fromDate.atStartOfDay(ZONE).toEpochSecond();
-        long toTs = toDate.plusDays(1).atStartOfDay(ZONE).toEpochSecond();
+        long fromTs = fromDate.atStartOfDay(clock.getZone()).toEpochSecond();
+        long toTs = toDate.plusDays(1).atStartOfDay(clock.getZone()).toEpochSecond();
 
         int cap = Math.max(1, Math.min(limit, MAX_LIMIT));
         int pool = Math.max(cfg.getTopK(), cap);

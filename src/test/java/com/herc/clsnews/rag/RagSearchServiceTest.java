@@ -18,6 +18,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import com.herc.clsnews.support.TestClock;
 
 class RagSearchServiceTest {
 
@@ -45,7 +46,7 @@ class RagSearchServiceTest {
         AppProps props = new AppProps();
         props.getRag().setTopK(20);
         props.getRag().setDefaultDays(180);
-        service = new RagSearchService(props, store, embedding, new VectorSearch(jdbc));
+        service = new RagSearchService(props, store, embedding, new VectorSearch(jdbc), TestClock.cst());
     }
 
     @Test

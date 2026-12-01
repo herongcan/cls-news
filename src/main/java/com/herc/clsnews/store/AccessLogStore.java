@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Repository;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -23,10 +24,13 @@ public class AccessLogStore {
 
     private final JdbcTemplate jdbc;
 
+    private final Clock clock;
+
     private final Map<String, Long> lastSeen = new ConcurrentHashMap<>();
 
-    public AccessLogStore(JdbcTemplate jdbc) {
+    public AccessLogStore(JdbcTemplate jdbc, Clock clock) {
         this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     public boolean record(String ip, String vid, String ua, String path, String referer) {
@@ -51,7 +55,7 @@ public class AccessLogStore {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 now,
-                java.time.LocalDate.now(java.time.ZoneId.systemDefault()).toString(),
+                java.time.LocalDate.now(clock).toString(),
                 safeIp,
                 cut(cleanVid(vid), 64),
                 cut(ua, UA_MAX),

@@ -3,7 +3,7 @@
 抓财联社电报 → 存 SQLite → 网页 / 小程序看板 → DeepSeek 单条研判与自由问答。
 
 一个 Spring Boot 进程 + 一个 SQLite 文件：采集、分析、问答、展示、访客统计全在一个 jar 里。  
-前端是 uni-app（Vue 3 + TS），一套代码出 H5 与微信小程序，构建产物打进 jar 的 `static/`。
+前端是 uni-app（Vue 3 + TS），一套代码出 H5 与微信小程序。H5 构建产物打进 jar 的 `static/`，小程序单独构建。
 
 线上入口 `https://news.herongcan.icu`（Cloudflare Tunnel），退路 `http://8.136.19.57:8080`。  
 库内存的是财联社全文，**只在内部分享，放公网必须开启鉴权**。
@@ -11,9 +11,10 @@
 | 想做什么            | 看哪里                                              |
 | --------------- | ------------------------------------------------ |
 | 本地跑起来、改配置、用页面   | 本文件                                              |
+| 了解系统架构、数据流和技术实现 | [架构与技术实现](docs/architecture.md) |
 | 上线、换机器、日常运维     | [DEPLOY.md](DEPLOY.md)                           |
 | 云主机备份 / 恢复 / 演练 | [deploy/cloud/README.md](deploy/cloud/README.md) |
-| 判定规则、协议约定、前端细节  | [docs/README.md](docs/README.md)                 |
+| 判定规则、阈值与协议约定     | [docs/architecture.md](docs/architecture.md)     |
 
 ---
 
@@ -23,10 +24,10 @@
 | ---- | --------------------------------------------------- |
 | 采集   | 每 90 秒拉一轮电报，`item_id` 唯一索引去重，日增约 400 条              |
 | 列表   | 首屏 10 条，触底翻页，30 秒静默增量（只往头部插，不打断滚动）                  |
-| 搜索   | 标题 + 正文 LIKE，320ms 防抖，关键词高亮，命中数单独一行                 |
-| 板块标签 | 商品 → 港股 → 海外 → A股，按标题与正文词表判定，见 `docs/news-board.md` |
+| 搜索   | 默认语义搜索，融合关键词与向量召回。关键词模式按标题和正文匹配，支持翻页 |
+| 板块标签 | 商品 → 港股 → 海外 → A股，按标题与正文词表判定，细则见 `docs/architecture.md` |
 | 单条分析 | 点「分析」调 DeepSeek，返回方向（利好 / 利空 / 中性）、置信度、关联个股、理由      |
-| 自由问答 | 右下角会动的小机器人，模型自己查库（最新 / 搜索 / 单条 / 统计四个工具）后作答，带引用可跳转      |
+| 自由问答 | 模型用最新、关键词、单条、统计四个工具查库，开启语义检索后还可查相近电报，回答带新闻引用 |
 | 会话历史 | 问答面板右上「历史」，可回放此前提问与回答                               |
 | 访客统计 | 今日 / 累计人数、设备与小时分布（`rw` / `ro`）；IP / UA 明细仅 `rw`     |
 | 三档账号 | 可写 `rw` / 游客 `guest` / 只读 `ro`，权限矩阵见下               |
@@ -88,11 +89,14 @@ npm run type-check
 
 | 配置                                      | 默认               | 说明                           |
 | --------------------------------------- | ---------------- | ---------------------------- |
-| `app.source`                            | `cls-api`        | `mock` = 假数据，断网看界面用          |
+| `app.source`                            | `cls-api`        | 取 `cls-api` / `mock`（假数据，断网看界面用）；写错启动即失败并列出可选值 |
 | `app.interval-ms`（`INGEST_INTERVAL_MS`） | `90000`          | 服务端抓取间隔，不建议低于 30 秒           |
+| `app.timezone`（`APP_TIMEZONE`）          | `Asia/Shanghai`  | 日切/配额/时间展示的唯一时区来源，别配 UTC 后再指望各接口自己换算 |
 | `app.display.fulltext`                  | `true`           | `false` 时接口只返回 60 字摘要 + 原文链接 |
 | `spring.datasource.url`（`DB_PATH`）      | `./data/news.db` | 容器里指向 `/app/data/news.db`    |
-| `spring.task.scheduling.pool.size`      | `4`              | 采集 / 分析共用调度池                 |
+| `spring.task.scheduling.pool.size`      | `4`              | 采集 / 分析 / 指标摘要共用调度池            |
+| `app.metrics.enabled`（`APP_METRICS_ENABLED`） | `true`     | 每 5 分钟往控制台打一行 `METRICS` 摘要，启动期定死 |
+| `app.metrics.interval-ms`（`APP_METRICS_INTERVAL_MS`） | `300000` | 摘要间隔；低于 1 分钟只是把同一批数字重复更多遍 |
 
 ### 大模型（单条分析 + 自由问答共用一份 key）
 
@@ -115,6 +119,8 @@ npm run type-check
 | -------------------------------------------------- | ---------- | -------------------------- |
 | `app.agent.enabled`（`APP_AGENT`）                   | `true`     | 问答总开关                      |
 | `app.agent.daily-cap`（`APP_AGENT_DAILY_CAP`）       | `100`      | 全站每日成功回答次数，失败不计数           |
+| `app.agent.daily-attempt-cap`（`APP_AGENT_DAILY_ATTEMPT_CAP`） | `300` | 全站每日**发起**次数，含失败；`0` 不限 |
+| `app.agent.max-concurrent`（`APP_AGENT_MAX_CONCURRENT`） | `4`   | 同时进行的问答数，拿不到许可立刻 429 BUSY；`0` 不限 |
 | `app.agent.guest-daily-cap`（`APP_AGENT_GUEST_CAP`） | `5`        | 游客角色额度                     |
 | `app.agent.provider`（`APP_AGENT_PROVIDER`）         | `deepseek` | 供应商能力组，换渠道只改这一组            |
 | `app.agent.supports-tools`（`APP_AGENT_TOOLS`）      | `true`     | 不支持 tools 时问答直接 503        |
@@ -128,7 +134,7 @@ npm run type-check
 
 **key 取值顺序**：启动参数 `--app.analysis.api-key=sk-xxx` → 环境变量 `DEEPSEEK_API_KEY` → `~/.codex/auth.json` 的 `OPENAI_API_KEY`（仅在 `base-url` 指向 DeepSeek 时读）。
 
-**新闻 RAG**（索引默认关、检索默认开，细节见 `docs/news-rag.md`）。检索接口对全部角色开放，限次按账号、无账号按 IP；`/api/rag/index` 与 `/api/rag/state` 仍只给 `rw`：
+**新闻 RAG**（索引默认关、检索默认开，参数与阈值见 `docs/architecture.md`）。检索接口对全部角色开放，限次按账号、无账号按 IP；`/api/rag/index` 与 `/api/rag/state` 仍只给 `rw`：
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
@@ -141,6 +147,9 @@ npm run type-check
 
 **提示词**在 `src/main/resources/prompts/analyze-news.md`，改 `## System` / `## User` 两段后重启生效，无需重编译。  
 占位符：`{{publishTime}}` `{{level}}` `{{stocks}}` `{{content}}`。
+
+自由提问的 system prompt 在 `src/main/resources/prompts/agent-system.md`：`{{tools}}` 会按 `@Order` 顺序替换成工具名，
+需要单独立规矩的工具（目前是 `find_related_news`）通过 `NewsTool.promptSection()` 自带段落，开关关掉时段落随之消失。
 
 ### 访问控制
 
@@ -267,9 +276,10 @@ curl -H "Authorization: Bearer $TOK" -X POST "$H/api/analysis/retry-failed"
 | POST | `/api/agent/research`                  | 自由问答，整包返回                                                  |
 | POST | `/api/agent/research/stream`           | 自由问答，SSE（`open`/`step`/`reasoning`/`delta`/`done`/`error`） |
 | GET  | `/api/agent/threads`                   | 会话列表                                                       |
-| GET  | `/api/agent/threads/{id}`              | 单会话回放                                                      |
+| GET  | `/api/agent/threads/{id}`              | 单会话回放（只返回本人会话，别人的 id 一律 404）                          |
 | GET  | `/api/agent/provider`                  | 当前供应商能力                                                    |
 | POST | `/api/agent/provider/probe`            | 真调一次核对 tools 可用性                                           |
+| GET  | `/api/agent/usage`                     | 当日用量：尝试/成功/失败、tokens、耗时、额度余量、并发（仅 `rw`）          |
 | POST | `/api/auth/token`                      | Basic 账号密码换令牌（全站唯一接受密码的端点）                                 |
 | POST | `/api/auth/refresh`                    | refresh 换新令牌（旧的在 30 秒宽限内可用）                                |
 | POST | `/api/auth/logout`                     | 按 session 作废                                               |
@@ -351,7 +361,7 @@ sudo ./restore.sh <备份文件> --yes                     # 真恢复（先另�
 ## 七、测试
 
 ```bash
-./mvnw test                            # 22 个测试类 / 151 个用例
+./mvnw test                            # 54 个测试类 / 353 个用例
 ./mvnw test -Dtest=NewsApiCursorTest   # 只跑游标那一组
 ```
 
@@ -364,9 +374,14 @@ sudo ./restore.sh <备份文件> --yes                     # 真恢复（先另�
 | `NewsApiCursorTest` | 积压超过一页时 `nextSince` 停在交付处；空页游标不动 |
 | `NewsStoreClaimTest` | 分析状态迁移；两线程抢同一条只有一个成功 |
 | `LikePatternTest` | `%` `_` `\` 转义；空格分词的 AND 语义；搜索翻页不跳过补采条目 |
-| `QuotaTest` | 游客额度、全站上限、按 actor 计数、跨天清零 |
+| `AnalysisQuotaTest` | 游客额度、全站上限、按 actor 计数、跨天清零、429 文案点明是哪个上限 |
 | `AuthMatrixTest` | 三角色 × 各端点；401 不带 `WWW-Authenticate`；白名单不可绕过 |
 | `AnalysisJsonTest` | 脏 JSON 只影响那一条 |
+| `CitationCheckTest` | 合法引用按出现顺序去重；幻影被剥但正文标记保留；`[[#12]]` 归一化；`mentioned/stripped` 按「不同 id」数；超长编号不炸 |
+| `ConversationTest` | 记忆拼进同一条 system、催答是 user、assistant 在 tool 之前且 id 对应、`all()` 是快照 |
+| `ToolRoundTest` | 一轮多调用、单个失败不中断、引用 id 只收成功结果、hint 为空时回退「查「参数」」 |
+| `MetricsDigestTest` | 堆按各代求和（只取一个池会少算一半）、`max=-1` 不计入、gc/http 打增量且累计不被清零、缺指标不抛异常、配置键与默认值钉住 |
+| `RoundsTest` | 问答轮控的判定表（21 格参数化 + 2 条边界断言）+ 9 条 T/A/E 轨迹：最多 5 次 chat、收束轮不认工具请求、空手计数不被工具轮清零 |
 
 ---
 
@@ -374,23 +389,26 @@ sudo ./restore.sh <备份文件> --yes                     # 真恢复（先另�
 
 ```
 src/main/java/com/herc/clsnews/
-├── config/AppProps.java         全部可调参数
-├── source/                      来源适配：NewsSource / ClsApiSource / MockSource
-├── model/                       News / NewsView / RawItem
+├── config/                      AppProps（全部可调参数）/ BeanChoice（按 id 装配）
+├── source/                      来源适配：NewsSource / ClsApiSource / MockSource / Sources（装配点）
+├── model/                       News / RawItem（存储行）
+├── read/                        NewsView / NewsViewFactory（对外唯一形状）
+├── classify/                    纯规则判定：NewsBoard（栏目）/ TitleRules / StockCodes
 ├── store/                       NewsStore / VisitStore / AccessLogStore
-├── job/                         IngestJob / AnalysisWorker / AccessLogCleaner
-├── ai/                          分析编排、DeepSeek 实现、提示词、板块标签、key 解析
-├── agent/                       自由问答：主循环、工具、会话记忆、落库
-└── web/                         控制器、Bearer 鉴权、令牌、换票限流、UA 解析
+├── job/                         IngestJob / AnalysisWorker / AnalysisHousekeeping / AccessLogCleaner / MetricsDigest
+├── ai/                          分析编排 / 额度 / 执行器、Analyzer 实现与装配点、提示词、key 解析
+├── agent/                       自由问答：主循环、轮控（Rounds）、对话簿（Conversation）、工具轮（ToolRound）、引用校验（CitationCheck）、Spring AI 适配器与渠道探针、会话记忆、落库
+└── web/                         按资源拆的控制器、状态拼装、日志导出、Bearer 鉴权、令牌、限流
 
 src/main/resources/
 ├── static/                      前端产物（index.html + assets/，旧页面留作 legacy.html）
 ├── prompts/analyze-news.md      分析提示词与输出结构
+├── prompts/agent-system.md      自由提问的 system 提示词（{{tools}} 由注册表填充）
 └── schema.sql                   建表
 
-src/test/java/com/herc/clsnews/   22 个测试类
+src/test/java/com/herc/clsnews/   54 个测试类
 
-docs/                            判定规则与协议约定（入口 docs/README.md）
+docs/                            架构、业务流程与阈值（单份 architecture.md）
 web/                             前端源码（uni-app，构建说明见 web/README.md）
 deploy/cloud/                    部署、备份、恢复脚本与 systemd timer
 deploy/laptop/                   本机 launchd 常驻（备用）
@@ -401,15 +419,12 @@ tools/eval/                      分析质量评估：labels.csv + score.py
 
 ## 九、文档
 
-规则、阈值、协议改动请同步改 `docs/` 下对应文档（代码里不写块注释，`//` 只写一行约束）。
+仓库只保留三份文档，各自管一件事。规则、阈值、协议改动请同步改对应文档（代码里不写块注释，`//` 只写一行约束）。
 
 | 文档 | 管什么 |
 |---|---|
-| [docs/news-board.md](docs/news-board.md) | 板块标签的判定顺序与词表 |
-| [docs/agent-research.md](docs/agent-research.md) | 自由问答：主循环、安全网、工具、会话记忆、配额 |
-| [docs/auth-and-quota.md](docs/auth-and-quota.md) | 鉴权模型、三角色权限矩阵、两套额度 |
-| [docs/web-client.md](docs/web-client.md) | 前端：双端流式、列表游标、搜索浮层、构建产物 |
-| [docs/agent-plan.md](docs/agent-plan.md) | Agent 层历史设计（Step 1 模板主线已下线） |
-| [docs/spring-ai-refactor.md](docs/spring-ai-refactor.md) | 接 Spring AI 的边界、分阶段实施、协议回放用例 |
-| [docs/news-rag.md](docs/news-rag.md) | bge-m3 向量索引与混合检索、24 题验收（R0/R1 已落地，检索默认开） |
-| [DEPLOY.md](DEPLOY.md) | 上线、换机器、日常运维 |
+| [README.md](README.md) | 技术栈、功能、快速开始、配置、使用手册、接口、运维速查 |
+| [docs/architecture.md](docs/architecture.md) | 架构与业务流程、三条 AI 链路、横切约定、判据与阈值、存储、权限额度 |
+| [DEPLOY.md](DEPLOY.md) | 上线、换机器、日常运维、备份恢复、故障排查 |
+
+决策过程与踩坑记录只在本地 `notes/`（已 gitignore），不进仓库。`docs/architecture.md` 里保留了每条规则的**理由和代价**，但去掉了当时的实测数据与阶段方案——那些属于过程，查 git log 或找作者。

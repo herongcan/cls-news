@@ -1,8 +1,7 @@
 package com.herc.clsnews.web;
 
 import com.herc.clsnews.config.AppProps;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -14,9 +13,8 @@ import java.util.Map;
 
 @Component
 @ConditionalOnProperty(prefix = "app.security", name = "enabled", havingValue = "true")
+@Slf4j
 public class AccountStore {
-
-    private static final Logger log = LoggerFactory.getLogger(AccountStore.class);
 
     public record Account(String user, String role, byte[] secret) { }
 

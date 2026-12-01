@@ -128,6 +128,17 @@ npm run type-check
 
 **key 取值顺序**：启动参数 `--app.analysis.api-key=sk-xxx` → 环境变量 `DEEPSEEK_API_KEY` → `~/.codex/auth.json` 的 `OPENAI_API_KEY`（仅在 `base-url` 指向 DeepSeek 时读）。
 
+**新闻 RAG**（索引默认关、检索默认开，细节见 `docs/news-rag.md`）。检索接口对全部角色开放，限次按账号、无账号按 IP；`/api/rag/index` 与 `/api/rag/state` 仍只给 `rw`：
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `app.rag.index-enabled`（`APP_RAG_INDEX`） | `false` | 开了才向 embedding 渠道发请求 |
+| `app.rag.search-enabled`（`APP_RAG_SEARCH`） | `true` | 关掉后 `/api/rag/*` 一律 503；前端搜索默认语义 |
+| `app.rag.embedding.api-key`（`RAG_EMBEDDING_API_KEY`） | 空 | 单独一把 key，不复用 `DEEPSEEK_API_KEY` |
+| `app.rag.embedding.base-url`（`RAG_EMBEDDING_BASE_URL`） | `https://api.siliconflow.cn` | 换供应商要同时换 `index-version` 并全量重算 |
+| `app.rag.batch-size` | `16` | 免费档有固定 TPM，批太大只会 429 |
+| `app.rag.default-days` | `180` | 检索缺省时间窗，索引仍是全量 |
+
 **提示词**在 `src/main/resources/prompts/analyze-news.md`，改 `## System` / `## User` 两段后重启生效，无需重编译。  
 占位符：`{{publishTime}}` `{{level}}` `{{stocks}}` `{{content}}`。
 
@@ -246,8 +257,8 @@ curl -H "Authorization: Bearer $TOK" -X POST "$H/api/analysis/retry-failed"
 | GET  | `/healthz`                             | 唯一免鉴权；真读一次库，UP 200 / DOWN 503                              |
 | GET  | `/api/news?limit=10`                   | 首屏，按发布时间倒序（`limit` 夹在 1~200）                               |
 | GET  | `/api/news?since=<nextSince>&limit=50` | 增量，返回 id 更大的条目（**id 升序**）                                  |
-| GET  | `/api/news?before=<minId>&limit=10`    | 向下翻历史，返回 id 更小的条目（倒序）                                      |
-| GET  | `/api/news/search?q=关键词&limit=10`      | 标题 + 正文 LIKE 搜索                                            |
+| GET  | `/api/news?before=<id>&beforeTime=<t>&limit=10` | 向下翻历史：游标是 (发布时间, id) 一对，`beforeTime` 省略时退回只按 id（老客户端）   |
+| GET  | `/api/news/search?q=关键词&limit=10`      | 标题 + 正文 LIKE 搜索；空格分词后多词 AND，翻页同样带 `before`+`beforeTime`  |
 | GET  | `/api/news/{id}`                       | 单条                                                         |
 | POST | `/api/news/{id}/analyze?force=false`   | 触发单条分析；`force=true` 仅 `rw`                                 |
 | GET  | `/api/analysis/state?ids=1,2,3`        | 批量取分析状态                                                    |
@@ -349,10 +360,10 @@ sudo ./restore.sh <备份文件> --yes                     # 真恢复（先另�
 
 | 测试类 | 覆盖 |
 |---|---|
-| `NewsStoreCursorTest` | `since` 过滤与排序都用 id；截断时游标落在已交付那条；`before` 翻页不重不漏 |
+| `NewsStoreCursorTest` | `since` 过滤与排序都用 id；截断时游标落在已交付那条；`before` 复合游标翻页不重不漏，补采条目不跳过 |
 | `NewsApiCursorTest` | 积压超过一页时 `nextSince` 停在交付处；空页游标不动 |
 | `NewsStoreClaimTest` | 分析状态迁移；两线程抢同一条只有一个成功 |
-| `LikePatternTest` | `%` `_` `\` 转义 |
+| `LikePatternTest` | `%` `_` `\` 转义；空格分词的 AND 语义；搜索翻页不跳过补采条目 |
 | `QuotaTest` | 游客额度、全站上限、按 actor 计数、跨天清零 |
 | `AuthMatrixTest` | 三角色 × 各端点；401 不带 `WWW-Authenticate`；白名单不可绕过 |
 | `AnalysisJsonTest` | 脏 JSON 只影响那一条 |
@@ -399,4 +410,6 @@ tools/eval/                      分析质量评估：labels.csv + score.py
 | [docs/auth-and-quota.md](docs/auth-and-quota.md) | 鉴权模型、三角色权限矩阵、两套额度 |
 | [docs/web-client.md](docs/web-client.md) | 前端：双端流式、列表游标、搜索浮层、构建产物 |
 | [docs/agent-plan.md](docs/agent-plan.md) | Agent 层历史设计（Step 1 模板主线已下线） |
+| [docs/spring-ai-refactor.md](docs/spring-ai-refactor.md) | 接 Spring AI 的边界、分阶段实施、协议回放用例 |
+| [docs/news-rag.md](docs/news-rag.md) | bge-m3 向量索引与混合检索、24 题验收（R0/R1 已落地，检索默认开） |
 | [DEPLOY.md](DEPLOY.md) | 上线、换机器、日常运维 |

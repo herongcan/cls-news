@@ -86,9 +86,9 @@ class NewsStoreCursorTest {
         for (int i = 1; i <= 10; i++) {
             TestDb.insert(jdbc, "n" + i, 1000 + i);
         }
-        List<News> p1 = store.before(11, 4);
-        List<News> p2 = store.before(p1.get(p1.size() - 1).id(), 4);
-        List<News> p3 = store.before(p2.get(p2.size() - 1).id(), 4);
+        List<News> p1 = store.before(Long.MAX_VALUE, 11, 4);
+        List<News> p2 = store.before(tail(p1), p1.get(p1.size() - 1).id(), 4);
+        List<News> p3 = store.before(tail(p2), p2.get(p2.size() - 1).id(), 4);
 
         assertThat(ids(p1)).hasSize(4).isSortedAccordingTo((x, y) -> Long.compare(y, x));
         // 三页拼起来是 10..1，正好覆盖全部且互不重叠
@@ -96,7 +96,38 @@ class NewsStoreCursorTest {
         all.addAll(ids(p2));
         all.addAll(ids(p3));
         assertThat(all).containsExactly(10L, 9L, 8L, 7L, 6L, 5L, 4L, 3L, 2L, 1L);
-        assertThat(store.before(1, 4)).isEmpty();
+        assertThat(store.before(tail(p3), 1, 4)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("补采条目（id 大、发布时间早）不会被翻页跳过")
+    void lateIngestIsNotSkipped() {
+        for (int i = 1; i <= 4; i++) {
+            TestDb.insert(jdbc, "n" + i, 1000 + i);
+        }
+        // 最后采集到，但发布时间比第 2 条还早：只拿 id 当游标时这条会被整段跳过
+        long late = TestDb.insert(jdbc, "late", 1001);
+
+        List<Long> seen = new java.util.ArrayList<>();
+        long time = Long.MAX_VALUE;
+        long id = Long.MAX_VALUE;
+        for (int guard = 0; guard < 10; guard++) {
+            List<News> page = store.before(time, id, 2);
+            if (page.isEmpty()) {
+                break;
+            }
+            page.forEach(n -> seen.add(n.id()));
+            time = page.get(page.size() - 1).publishTime();
+            id = page.get(page.size() - 1).id();
+            if (page.size() < 2) {
+                break;
+            }
+        }
+        assertThat(seen).hasSize(5).contains(late);
+    }
+
+    private static long tail(List<News> page) {
+        return page.get(page.size() - 1).publishTime();
     }
 
     @Test
@@ -105,9 +136,12 @@ class NewsStoreCursorTest {
         for (int i = 1; i <= 10; i++) {
             TestDb.insert(jdbc, "n" + i, 1000 + i);
         }
-        assertThat(store.countBefore(1)).isZero();
-        assertThat(store.countBefore(2)).isEqualTo(1);
-        assertThat(store.countBefore(11)).isEqualTo(10);
+        assertThat(store.countBeforeById(1)).isZero();
+        assertThat(store.countBeforeById(2)).isEqualTo(1);
+        assertThat(store.countBeforeById(11)).isEqualTo(10);
+        // 复合游标版本同理，只是多比了发布时间：publish_time<1002 只落 id=1
+        assertThat(store.countBefore(1002, 2)).isEqualTo(1);
+        assertThat(store.countBefore(1010, 11)).isEqualTo(10);
     }
 
     @Test
@@ -125,7 +159,8 @@ class NewsStoreCursorTest {
     void emptyDatabaseIsSafe() {
         assertThat(store.latest(10)).isEmpty();
         assertThat(store.since(0, 10)).isEmpty();
-        assertThat(store.before(10, 10)).isEmpty();
+        assertThat(store.before(Long.MAX_VALUE, 10, 10)).isEmpty();
+        assertThat(store.beforeById(10, 10)).isEmpty();
         assertThat(store.hasAfter(0)).isFalse();
         assertThat(store.maxId()).isZero();
     }

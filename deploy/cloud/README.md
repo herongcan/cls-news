@@ -174,10 +174,18 @@ HOST_PORT=8080
 MEM_LIMIT=512m
 DOCKERFILE=deploy/cloud/Dockerfile.runtime
 DEEPSEEK_API_KEY=sk-xxxx
+APP_RAG_INDEX=true
+APP_RAG_SEARCH=true
+RAG_EMBEDDING_BASE_URL=https://api.siliconflow.cn
+RAG_EMBEDDING_API_KEY=sk-xxxx
 ```
 
 > 手写这一份只适用于「不跑 deploy.sh 的纯手工部署」。**只要还跑 deploy.sh（或 Actions），它就会把
 > 这个文件整个重写**，你手改的密码会被覆盖 —— 改密码的正确姿势见后面「更新代码」那一节。
+
+`APP_RAG_INDEX` / `APP_RAG_SEARCH` / `RAG_EMBEDDING_*` 不用手改：脚本会按「环境变量 → 仓库根 `.env`
+→ 远端旧 `.env` → 默认值」解析后写回去。`RAG_EMBEDDING_API_KEY` 一个都取不到时**直接部署失败**，
+因为缺它只会让语义搜索悄悄退化成关键词，线上不报错、也没有任何提示。
 
 两个变量最容易错：
 

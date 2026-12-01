@@ -201,6 +201,39 @@ if [[ -z "${APP_TRUST_XFF:-}" ]]; then
   fi
 fi
 
+# 语义检索的配置也必须沿用远端：.env 是每次发版整体重写的，不显式带过来
+# 就等于「发一次版把 RAG 关掉一次」。2026-11-30 真丢过一次 embedding key，
+# 页面上只显示「embedding 未配置」，日志里只有一条 warn —— 不报错、悄悄退化成关键词，
+# 而且当天正好是靠它跑完了 8715 条回填，隔了半小时才有人发现语义搜索变味。
+# 与 DEEPSEEK_API_KEY 同理：远端有的绝不能再依赖「上次手改留下的」。
+env_or_remote() {
+  local name="$1" fallback="${2:-}" value
+  value="$(printenv "$name" 2>/dev/null || true)"
+  # 本机跑时从仓库根的 .env 取（CI 的 checkout 里没有这个文件，它被 gitignore）
+  if [[ -z "$value" && -f "$PROJECT_DIR/.env" ]]; then
+    value="$(sed -n "s/^$name=//p" "$PROJECT_DIR/.env" | head -1)"
+  fi
+  if [[ -z "$value" ]]; then
+    value="$(ssh "$HOST" "sed -n 's/^$name=//p' $REMOTE_ENV 2>/dev/null | head -1" 2>/dev/null || true)"
+    # 提示必须走 stderr：这个函数的结果被 $() 捕获，混进 stdout 会变成 .env 里的脏值
+    if [[ -n "$value" ]]; then
+      say "沿用远端已有的 $name" >&2
+    fi
+  fi
+  printf '%s' "${value:-$fallback}"
+}
+
+RAG_INDEX="$(env_or_remote APP_RAG_INDEX true)"
+RAG_SEARCH="$(env_or_remote APP_RAG_SEARCH true)"
+RAG_EMBED_KEY="$(env_or_remote RAG_EMBEDDING_API_KEY "")"
+RAG_EMBED_BASE="$(env_or_remote RAG_EMBEDDING_BASE_URL https://api.siliconflow.cn)"
+# 问答的两个新闸：远端手改过就必须留住，否则一次发版会把限流放宽回默认值
+AGENT_ATTEMPT_CAP="$(env_or_remote APP_AGENT_DAILY_ATTEMPT_CAP "")"
+AGENT_MAX_CONCURRENT="$(env_or_remote APP_AGENT_MAX_CONCURRENT "")"
+if [[ -z "$RAG_EMBED_KEY" ]]; then
+  die "没有 RAG_EMBEDDING_API_KEY，远端也没有。语义搜索会退化成关键词：在仓库 Secrets 里加 RAG_EMBEDDING_API_KEY，或本机 RAG_EMBEDDING_API_KEY=sk-xxxx $0 $HOST"
+fi
+
 say "写入远端 .env"
 {
   echo "# 由 deploy.sh 生成，不要提交"
@@ -222,6 +255,16 @@ say "写入远端 .env"
   echo "DOCKERFILE=deploy/cloud/Dockerfile.runtime"
   # key 已在上面读进 API_KEY（见第 3 步的注释），这里只负责写，不再回读远端文件
   echo "DEEPSEEK_API_KEY=$API_KEY"
+  echo "APP_RAG_INDEX=$RAG_INDEX"
+  echo "APP_RAG_SEARCH=$RAG_SEARCH"
+  echo "RAG_EMBEDDING_BASE_URL=$RAG_EMBED_BASE"
+  echo "RAG_EMBEDDING_API_KEY=$RAG_EMBED_KEY"
+  if [[ -n "$AGENT_ATTEMPT_CAP" ]]; then
+    echo "APP_AGENT_DAILY_ATTEMPT_CAP=$AGENT_ATTEMPT_CAP"
+  fi
+  if [[ -n "$AGENT_MAX_CONCURRENT" ]]; then
+    echo "APP_AGENT_MAX_CONCURRENT=$AGENT_MAX_CONCURRENT"
+  fi
 } | ssh "$HOST" "cat > $REMOTE_ENV && chmod 600 $REMOTE_ENV"
 
 # 写后自检：不校验的话，key 丢了要等到有人点「分析」报 503 才发现
@@ -230,6 +273,13 @@ if [[ "$WROTE_KEY_LEN" -lt 20 ]]; then
   die "远端 .env 里的 DEEPSEEK_API_KEY 异常（长度 ${WROTE_KEY_LEN}），分析功能会不可用"
 fi
 say "远端 .env 已写入，key 长度 ${WROTE_KEY_LEN}"
+
+# embedding key 同样要自检：它丢了不会报错，只是语义搜索悄悄退化成关键词
+WROTE_EMBED_LEN="$(ssh "$HOST" "sed -n 's/^RAG_EMBEDDING_API_KEY=//p' $REMOTE_ENV | head -1 | tr -d '\n' | wc -c" 2>/dev/null || echo 0)"
+if [[ "$WROTE_EMBED_LEN" -lt 20 ]]; then
+  die "远端 .env 里的 RAG_EMBEDDING_API_KEY 异常（长度 ${WROTE_EMBED_LEN}），语义搜索会不可用"
+fi
+say "RAG_EMBEDDING_API_KEY 长度 ${WROTE_EMBED_LEN}，索引 ${RAG_INDEX} / 检索 ${RAG_SEARCH}"
 
 # ---------- 6. 构建并启动 ----------
 say "构建镜像并启动（运行镜像只拉 JRE，不跑 Maven）"

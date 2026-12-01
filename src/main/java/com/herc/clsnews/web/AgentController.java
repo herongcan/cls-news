@@ -1,6 +1,7 @@
 package com.herc.clsnews.web;
 
 import com.herc.clsnews.agent.AgentException;
+import com.herc.clsnews.agent.AgentGate;
 import com.herc.clsnews.agent.AgentResearchService;
 import com.herc.clsnews.agent.AgentRunStore;
 import com.herc.clsnews.agent.Proc;
@@ -21,10 +22,13 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -38,13 +42,15 @@ public class AgentController {
     private final AgentStreams streams;
     private final AgentResearchService research;
     private final AgentRunStore runs;
+    private final AgentGate gate;
 
     public AgentController(AppProps props, AgentStreams streams, AgentResearchService research,
-                           AgentRunStore runs) {
+                           AgentRunStore runs, AgentGate gate) {
         this.props = props;
         this.streams = streams;
         this.research = research;
         this.runs = runs;
+        this.gate = gate;
     }
 
     // ---------------------------------------------------------------- research
@@ -92,7 +98,7 @@ public class AgentController {
         ScheduledFuture<?> beat = streams.ping(
                 () -> push(emitter, closed, SseEmitter.event().comment("ping")));
 
-        streams.submit(() -> {
+        Runnable task = () -> {
             try {
                 push(emitter, closed, SseEmitter.event().name("open")
                         .data(Map.of("at", System.currentTimeMillis()), MediaType.APPLICATION_JSON));
@@ -127,7 +133,17 @@ public class AgentController {
                 closed.set(true);
                 try { emitter.complete(); } catch (Exception ignored) { }
             }
-        });
+        };
+        try {
+            streams.submit(task);
+        } catch (RejectedExecutionException e) {
+            // 队列满就当场拒绝：让用户等一个注定超时的 SSE，比直接说「稍后再试」更糟
+            beat.cancel(false);
+            closed.set(true);
+            try { emitter.complete(); } catch (Exception ignored) { }
+            log.warn("问答线程池已满，拒绝一个请求");
+            return error(new AgentException(429, "BUSY", "同时在线的提问太多，稍后再试"));
+        }
         return emitter;
     }
 
@@ -194,8 +210,10 @@ public class AgentController {
     }
 
     @GetMapping("/threads/{id}")
-    public ResponseEntity<?> thread(@PathVariable String id) {
-        List<AgentRunStore.TalkRow> rows = runs.threadTurns(id);
+    public ResponseEntity<?> thread(@PathVariable String id, HttpServletRequest req) {
+        // 归属校验在 SQL 里做：查不到就按不存在处理，不用「存在但不属于你」这种
+        // 区别对待 —— 那等于告诉对方这个 id 是真的
+        List<AgentRunStore.TalkRow> rows = runs.threadTurns(id, actorOf(req, Roles.of(req)));
         if (rows.isEmpty()) {
             return ResponseEntity.status(404).body(Map.of(
                     "error", "这个会话没有可回看的回答：" + id, "code", "NO_THREAD"));
@@ -229,6 +247,7 @@ public class AgentController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("provider", caps.provider());
         body.put("model", research.modelName());
+        body.put("modelClient", research.clientName());
         body.put("researchReady", props.getAgent().isEnabled() && research.llmReady() && caps.canResearch());
         body.put("caps", caps);
         body.put("probe", research.lastProbe());
@@ -241,6 +260,74 @@ public class AgentController {
             return error(new AgentException(403, "FORBIDDEN", "只有可写账号能触发探针（会花一次模型调用）"));
         }
         return ResponseEntity.ok(research.probeTools());
+    }
+
+    // 用量看板：额度是软的（检查与执行之间有窗口），真正要知道的是「今天花了多少」
+    @GetMapping("/usage")
+    public ResponseEntity<?> usage(HttpServletRequest req) {
+        if (!BasicAuthFilter.ROLE_RW.equals(Roles.of(req))) {
+            return error(new AgentException(403, "FORBIDDEN", "只有可写账号能看用量"));
+        }
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        LocalDate today = LocalDate.now(zone);
+        long dayStart = today.atStartOfDay(zone).toEpochSecond();
+
+        long attempts = 0;
+        long ok = 0;
+        long failed = 0;
+        long running = 0;
+        long tokensIn = 0;
+        long tokensOut = 0;
+        long okLatency = 0;
+        for (AgentRunStore.UsageRow row : runs.usageSince(dayStart)) {
+            attempts += row.count();
+            tokensIn += row.tokensIn();
+            tokensOut += row.tokensOut();
+            switch (row.status()) {
+                case "succeeded" -> {
+                    ok = row.count();
+                    okLatency = row.avgLatencyMs();
+                }
+                case "failed" -> failed = row.count();
+                case "running" -> running = row.count();
+                default -> { }
+            }
+        }
+
+        AppProps.Agent cfg = props.getAgent();
+        int attemptCap = cfg.getDailyAttemptCap();
+
+        Map<String, Object> today0 = new LinkedHashMap<>();
+        today0.put("attempts", attempts);
+        today0.put("succeeded", ok);
+        today0.put("failed", failed);
+        today0.put("running", running);
+        today0.put("tokensIn", tokensIn);
+        today0.put("tokensOut", tokensOut);
+        today0.put("avgLatencyMs", okLatency);
+
+        Map<String, Object> caps0 = new LinkedHashMap<>();
+        caps0.put("dailyCap", cfg.getDailyCap());
+        caps0.put("remaining", Math.max(0, cfg.getDailyCap() - ok));
+        caps0.put("attemptCap", attemptCap);
+        caps0.put("attemptRemaining", attemptCap <= 0 ? -1 : Math.max(0, attemptCap - attempts));
+
+        List<Map<String, Object>> fails = new ArrayList<>();
+        for (AgentRunStore.FailureRow f : runs.recentFailures(5)) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("at", f.at());
+            m.put("actor", f.actor());
+            m.put("error", f.error());
+            fails.add(m);
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("day", today.toString());
+        body.put("today", today0);
+        body.put("caps", caps0);
+        body.put("concurrency", Map.of("limit", gate.limit(), "inUse", gate.inUse()));
+        body.put("recentFailures", fails);
+        return ResponseEntity.ok(body);
     }
 
     private static String actorOf(HttpServletRequest req, String role) {

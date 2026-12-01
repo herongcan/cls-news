@@ -35,6 +35,11 @@ public class BasicAuthFilter extends OncePerRequestFilter {
 
     private static final Set<String> READ_ONLY_DENY = Set.of("/api/visits/logs");
 
+    // 语义检索对全部角色开放（2026-11-30 起）：每次查询要调一次 embedding，
+    // 真正的闸门是 SearchThrottle（按账号、无账号按 IP），不是角色。
+    // 仍然只给 rw 的只有运维端点：回填会批量烧额度，state 是排查用的
+    private static final Set<String> RAG_OPS = Set.of("/api/rag/index", "/api/rag/state");
+
     private static final Set<String> GUEST_DENY =
             Set.of("/api/visits", "/api/visits/logs");
 
@@ -156,7 +161,7 @@ public class BasicAuthFilter extends OncePerRequestFilter {
     }
 
     private boolean allowedForGuest(HttpServletRequest req, String uri) {
-        if (GUEST_DENY.contains(uri)) return false;
+        if (RAG_OPS.contains(uri) || GUEST_DENY.contains(uri)) return false;
         String m = req.getMethod();
         if ("GET".equals(m) || "HEAD".equals(m) || "OPTIONS".equals(m)) return true;
         if (!"POST".equals(m)) return false;
@@ -168,7 +173,7 @@ public class BasicAuthFilter extends OncePerRequestFilter {
     }
 
     private boolean allowedForReadOnly(HttpServletRequest req, String uri) {
-        if (READ_ONLY_DENY.contains(uri)) return false;
+        if (RAG_OPS.contains(uri) || READ_ONLY_DENY.contains(uri)) return false;
         String m = req.getMethod();
         if ("GET".equals(m) || "HEAD".equals(m) || "OPTIONS".equals(m)) return true;
         return "POST".equals(m) && READ_ONLY_POST.contains(uri);

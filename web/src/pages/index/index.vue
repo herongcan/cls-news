@@ -4,7 +4,7 @@ import { onAppHide, onAppShow, onPullDownRefresh, onReachBottom } from '@dcloudi
 import NewsItem from '@/components/NewsItem.vue'
 import AgentChat from '@/components/AgentChat.vue'
 import AskBot from '@/components/AskBot.vue'
-import { useNewsFeed } from '@/composables/useNewsFeed'
+import { useNewsFeed, type SearchMode } from '@/composables/useNewsFeed'
 import { useAuth } from '@/stores/auth'
 import { useTheme } from '@/stores/theme'
 import { ApiError } from '@/api/http'
@@ -15,7 +15,12 @@ const auth = useAuth()
 const theme = useTheme()
 const {
   items,
+  weakItems,
+  weakOpen,
+  toggleWeak,
+  total,
   keyword,
+  mode,
   loading,
   error,
   notice,
@@ -73,6 +78,25 @@ const callTitle = computed(() =>
 )
 
 const moreText = computed(() => {
+  // 语义结果只在真有问题时才算：搜索框空着时列表是信息流，文案得跟着信息流走
+  if (mode.value === 'semantic' && keyword.value) {
+    switch (state.value) {
+      case 'loading':
+        return '语义检索中…'
+      case 'err':
+        return error.value + '，点一下重试'
+      default:
+        // 空态要给出路：语义搜不到多半是问法太绕，或者想找的其实是某个具体公司名
+        if (!total.value) {
+          return '没有语义相近的电报 · 换个说法，或切「关键词」搜公司名、代码'
+        }
+        // 折叠着还说「全部 20 条」会让人以为下面还有内容没渲染出来
+        if (weakItems.value.length && !weakOpen.value) {
+          return '已显示 ' + items.value.length + ' 条 · 折叠 ' + weakItems.value.length + ' 条'
+        }
+        return '已显示全部 ' + total.value + ' 条语义匹配'
+    }
+  }
   switch (state.value) {
     case 'loading':
       return '加载中…'
@@ -154,7 +178,7 @@ async function submitLogin(): Promise<void> {
     await auth.login(u, p)
     form.value.p = ''
     pingVisit()
-    await reload()
+      await reload()
     startPolling()
   } catch (e) {
     gateErr.value = e instanceof ApiError ? e.message : '登录失败'
@@ -182,7 +206,7 @@ async function submitRelogin(): Promise<void> {
   try {
     await auth.relogin(u, reForm.value.p)
     reForm.value.p = ''
-  } catch (e) {
+    } catch (e) {
     reErr.value = e instanceof ApiError ? e.message : '登录失败'
   } finally {
     reBusy.value = false
@@ -218,6 +242,17 @@ function clearSearch(): void {
   debounce = null
   kwInput.value = ''
   void search('')
+}
+
+// 语义模式下不在正文里高亮：整句问题被切碎成关键词，反而看不清
+const listKeyword = computed(() =>
+  mode.value === 'semantic' && keyword.value ? '' : keyword.value
+)
+
+function switchMode(next: SearchMode): void {
+  if (mode.value === next) return
+  // 输入框空着时切 tab 只换列表形态：语义显示占位提示，关键词回到信息流
+  void search(kwInput.value, next)
 }
 
 const hdHeight = ref(0)
@@ -273,8 +308,9 @@ async function manualRefresh(): Promise<void> {
 
 function onMoreTap(): void {
   if (state.value === 'err') {
-    if (items.value.length) void loadMore()
-    else void reload()
+    // 语义没有下一页，重试只能是整次重查
+    if ((mode.value === 'semantic' && keyword.value) || !items.value.length) void reload()
+    else void loadMore()
     return
   }
   if (state.value === 'idle') void loadMore()
@@ -418,6 +454,15 @@ function dismissNotice(): void {
            把半屏盖上一层「点外面关闭」的膜，代价比收益大。
            关闭出口是「取消」和桌面端 Esc。 -->
       <view v-if="searchOpen" class="sbox-wrap" :style="sboxStyle">
+        <!-- 两个 tab 是两套检索，不是同一次搜索的筛选：关键词走 LIKE（可分页、精确），
+             语义走向量（整句、一次性 top-k）。混成一个输入框会让人以为语义结果也能往下翻 -->
+        <view class="stabs">
+          <text class="stab" :class="{ on: mode === 'semantic' }" @tap="switchMode('semantic')">语义</text>
+          <text class="stab" :class="{ on: mode === 'keyword' }" @tap="switchMode('keyword')">关键词</text>
+          <text class="stabs-tip">{{
+            mode === 'semantic' ? '整句也能搜，按相似度排序' : '标题与正文精确匹配'
+          }}</text>
+        </view>
         <view class="sbox">
           <view class="sbox-ic">
             <view class="ic-glass" />
@@ -426,7 +471,7 @@ function dismissNotice(): void {
             v-model="kwInput"
             class="sbox-inp"
             :focus="searchOpen"
-            placeholder="搜索标题或正文…"
+            :placeholder="mode === 'semantic' ? '描述想找什么，例如：给服务器散热的生意' : '搜索标题或正文…'"
             confirm-type="search"
             @input="onKwInput"
             @confirm="onConfirm"
@@ -436,8 +481,24 @@ function dismissNotice(): void {
         </view>
       </view>
 
-      <view v-if="keyword && matched" class="hitinfo" title="点击修改搜索" @tap="openSearch">
+      <view
+        v-if="keyword && matched && mode === 'keyword'"
+        class="hitinfo"
+        title="点击修改搜索"
+        @tap="openSearch"
+      >
         找到 {{ matched }} 条匹配「{{ keyword }}」
+      </view>
+      <view
+        v-else-if="mode === 'semantic' && keyword && total"
+        class="hitinfo"
+        title="点击修改问题"
+        @tap="openSearch"
+      >
+        <template v-if="weakItems.length">
+          语义匹配 {{ total }} 条 · 高相关 {{ items.length }} 条
+        </template>
+        <template v-else>语义匹配 {{ total }} 条 · 按相似度排序</template>
       </view>
 
       <view v-if="notice" class="notice" @tap="dismissNotice">{{ notice }}</view>
@@ -446,7 +507,28 @@ function dismissNotice(): void {
         <view v-for="n in items" :id="'news-' + n.id" :key="n.id">
           <NewsItem
             :item="n"
-            :keyword="keyword"
+            :keyword="listKeyword"
+            :can-analyze="auth.canAnalyze"
+            :analyzing="isAnalyzing(n.id)"
+            :highlight="highlightId === n.id"
+            @analyze="analyze(n.id)"
+          />
+        </view>
+      </view>
+
+      <!-- 弱相关折叠在这里：低于阈值的只降权不删除，删了就再也拿不回来 -->
+      <view v-if="weakItems.length" class="weakbar" @tap="toggleWeak">
+        <text class="weakbar-txt">
+          {{ weakOpen ? '收起' : '展开' }} {{ weakItems.length }} 条语义相近（相关度较低）
+        </text>
+        <text class="weakbar-ic" :class="{ open: weakOpen }">›</text>
+      </view>
+
+      <view v-if="weakOpen && weakItems.length" class="list weak">
+        <view v-for="n in weakItems" :id="'news-' + n.id" :key="n.id">
+          <NewsItem
+            :item="n"
+            :keyword="''"
             :can-analyze="auth.canAnalyze"
             :analyzing="isAnalyzing(n.id)"
             :highlight="highlightId === n.id"
@@ -766,6 +848,45 @@ function dismissNotice(): void {
   cursor: pointer;
 }
 
+.stabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 860px;
+  width: 100%;
+  margin: 0 auto 8px;
+  padding: 0 2px;
+  box-sizing: border-box;
+}
+.stab {
+  flex: none;
+  height: 24px;
+  line-height: 22px;
+  padding: 0 12px;
+  border-radius: 12px;
+  box-sizing: border-box;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--glass-well);
+  border: 0.5px solid transparent;
+  cursor: pointer;
+}
+.stab.on {
+  color: var(--text);
+  background: var(--panel);
+  border-color: var(--line-2);
+}
+.stabs-tip {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--dim);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .hitinfo {
   padding: 0 20px 4px;
   font-size: 12px;
@@ -775,6 +896,39 @@ function dismissNotice(): void {
   margin: 0 auto;
   box-sizing: border-box;
   cursor: pointer;
+}
+
+.weakbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 20px auto 0;
+  padding: 11px 20px;
+  max-width: 900px;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 0.5px solid var(--line);
+  cursor: pointer;
+}
+
+.weakbar-ic {
+  display: inline-block;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--dim);
+  transition: transform 0.18s ease;
+}
+
+.weakbar-ic.open {
+  transform: rotate(90deg);
+}
+
+.weak {
+  opacity: 0.72;
+  padding-top: 2px;
 }
 
 .notice {

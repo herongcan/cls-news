@@ -16,6 +16,7 @@ public class AppProps {
     private final Agent agent = new Agent();
     private final Http http = new Http();
     private final Security security = new Security();
+    private final Rag rag = new Rag();
 
     public String getSource() { return source; }
     public void setSource(String source) { this.source = source; }
@@ -31,11 +32,16 @@ public class AppProps {
     public Agent getAgent() { return agent; }
     public Http getHttp() { return http; }
     public Security getSecurity() { return security; }
+    public Rag getRag() { return rag; }
 
     public static class Agent {
         private boolean enabled = true;
         private int dailyCap = 100;
         private int guestDailyCap = 5;
+        // 每天最多「发起」几次，含失败。dailyCap 数成功、管体验；这个数尝试、管账单
+        private int dailyAttemptCap = 300;
+        // 同时进行的问答数，0 = 不限
+        private int maxConcurrent = 4;
         private int maxTokensOut = 8_000;
         private int timeoutMs = 60_000;
         private double temperature = 0.2;
@@ -48,6 +54,7 @@ public class AppProps {
         private int contextWindow = 128_000;
         private boolean probeOnStart = false;
         private String apiKey = "";
+        private String modelClient = "spring-ai";
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -55,6 +62,10 @@ public class AppProps {
         public void setDailyCap(int dailyCap) { this.dailyCap = dailyCap; }
         public int getGuestDailyCap() { return guestDailyCap; }
         public void setGuestDailyCap(int v) { this.guestDailyCap = v; }
+        public int getDailyAttemptCap() { return dailyAttemptCap; }
+        public void setDailyAttemptCap(int v) { this.dailyAttemptCap = v; }
+        public int getMaxConcurrent() { return maxConcurrent; }
+        public void setMaxConcurrent(int v) { this.maxConcurrent = v; }
         public int getMaxTokensOut() { return maxTokensOut; }
         public void setMaxTokensOut(int v) { this.maxTokensOut = v; }
         public int getTimeoutMs() { return timeoutMs; }
@@ -79,6 +90,8 @@ public class AppProps {
         public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
         public String getApiKey() { return apiKey; }
         public void setApiKey(String apiKey) { this.apiKey = apiKey; }
+        public String getModelClient() { return modelClient; }
+        public void setModelClient(String v) { this.modelClient = v; }
     }
 
     public static class Security {
@@ -179,5 +192,61 @@ public class AppProps {
         public void setUserAgent(String userAgent) { this.userAgent = userAgent; }
         public String getReferer() { return referer; }
         public void setReferer(String referer) { this.referer = referer; }
+    }
+
+    public static class Rag {
+        private boolean indexEnabled = false;
+        // 默认开：前端搜索默认语义，关掉等于每次搜索先吃一次 503 再降级
+        private boolean searchEnabled = true;
+        private long indexIntervalMs = 60_000;
+        private int batchSize = 16;
+        private int defaultDays = 180;
+        private int topK = 20;
+        private double minScore = 0.45;
+        private int searchPerMinute = 30;
+        private int searchGlobalPerMinute = 120;
+        private final Embedding embedding = new Embedding();
+
+        public boolean isIndexEnabled() { return indexEnabled; }
+        public void setIndexEnabled(boolean v) { this.indexEnabled = v; }
+        public boolean isSearchEnabled() { return searchEnabled; }
+        public void setSearchEnabled(boolean v) { this.searchEnabled = v; }
+        public long getIndexIntervalMs() { return indexIntervalMs; }
+        public void setIndexIntervalMs(long v) { this.indexIntervalMs = v; }
+        public int getBatchSize() { return batchSize; }
+        public void setBatchSize(int v) { this.batchSize = v; }
+        public int getDefaultDays() { return defaultDays; }
+        public void setDefaultDays(int v) { this.defaultDays = v; }
+        public int getTopK() { return topK; }
+        public void setTopK(int v) { this.topK = v; }
+        public double getMinScore() { return minScore; }
+        public void setMinScore(double v) { this.minScore = v; }
+        public int getSearchPerMinute() { return searchPerMinute; }
+        public void setSearchPerMinute(int v) { this.searchPerMinute = v; }
+        public int getSearchGlobalPerMinute() { return searchGlobalPerMinute; }
+        public void setSearchGlobalPerMinute(int v) { this.searchGlobalPerMinute = v; }
+        public Embedding getEmbedding() { return embedding; }
+
+        public static class Embedding {
+            private String baseUrl = "https://api.siliconflow.cn";
+            private String apiKey = "";
+            private String model = "BAAI/bge-m3";
+            private int dimensions = 1024;
+            private String indexVersion = "bge-m3-1024-v1";
+            private int timeoutMs = 15_000;
+
+            public String getBaseUrl() { return baseUrl; }
+            public void setBaseUrl(String v) { this.baseUrl = v; }
+            public String getApiKey() { return apiKey; }
+            public void setApiKey(String v) { this.apiKey = v; }
+            public String getModel() { return model; }
+            public void setModel(String v) { this.model = v; }
+            public int getDimensions() { return dimensions; }
+            public void setDimensions(int v) { this.dimensions = v; }
+            public String getIndexVersion() { return indexVersion; }
+            public void setIndexVersion(String v) { this.indexVersion = v; }
+            public int getTimeoutMs() { return timeoutMs; }
+            public void setTimeoutMs(int v) { this.timeoutMs = v; }
+        }
     }
 }

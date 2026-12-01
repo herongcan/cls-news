@@ -77,6 +77,26 @@ class AuthMatrixTest {
         return tokens.issue(user, role).accessToken();
     }
 
+    // ---------- RAG ----------
+
+    @Test
+    @DisplayName("语义检索对全部角色开放，运维端点仍只给 rw")
+    void ragOpenToAllRoles() throws Exception {
+        String ro = tokenOf("ro", "ro");
+        String guest = tokenOf("guest", "guest");
+        String rw = tokenOf("admin", "rw");
+
+        // 检索放开的理由：额度闸门是 SearchThrottle（按账号、无账号按 IP），不是角色
+        assertThat(callWithToken("GET", "/api/rag/search", ro, null).passed()).isTrue();
+        assertThat(callWithToken("GET", "/api/rag/search", guest, null).passed()).isTrue();
+        assertThat(callWithToken("GET", "/api/rag/search", rw, null).passed()).isTrue();
+        // 回填会批量烧 embedding 额度，state 是排查用的，这两条不跟着放开
+        assertThat(callWithToken("GET", "/api/rag/state", ro, null).denied(403)).isTrue();
+        assertThat(callWithToken("POST", "/api/rag/index", ro, null).denied(403)).isTrue();
+        assertThat(callWithToken("GET", "/api/rag/state", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("POST", "/api/rag/index", guest, null).denied(403)).isTrue();
+    }
+
     // ---------- 免认证 ----------
 
     @Test

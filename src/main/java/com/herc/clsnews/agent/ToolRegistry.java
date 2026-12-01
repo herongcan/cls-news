@@ -4,16 +4,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.herc.clsnews.config.AppProps;
 import com.herc.clsnews.model.News;
+import com.herc.clsnews.rag.RagSearchService;
 import com.herc.clsnews.store.NewsStore;
 import com.herc.clsnews.web.LikePattern;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 @Component
 public class ToolRegistry {
@@ -26,16 +33,27 @@ public class ToolRegistry {
 
     static final int MAX_LIMIT = 30;
 
+    static final int DEFAULT_RELATED_LIMIT = 5;
+
+    static final int MAX_RELATED_LIMIT = 10;
+
+    // 低于这个余弦相似度就认为整批都是弱候选：实测正确命中的最高分最低 0.62，无关题最高 0.60
+    static final double WEAK_VECTOR = 0.60;
+
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter TIME_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZONE);
 
     private final NewsStore store;
     private final ObjectMapper mapper;
+    private final RagSearchService rag;
+    private final AppProps.Rag ragCfg;
 
-    public ToolRegistry(NewsStore store, ObjectMapper mapper) {
+    public ToolRegistry(NewsStore store, ObjectMapper mapper, RagSearchService rag, AppProps props) {
         this.store = store;
         this.mapper = mapper;
+        this.rag = rag;
+        this.ragCfg = props.getRag();
     }
 
     public JsonNode toolsSchema() {
@@ -54,6 +72,20 @@ public class ToolRegistry {
         arr.add(fn("news_stats", "采集与分析状态：总条数、待分析积压、已分析数。回答「数据新不新 / 积压多少」时用。",
                 schema(),
                 List.of()));
+        // 开关决定工具数，工具数会改变上游请求体（tools 数组），关掉时行为与接 RAG 前完全一致
+        if (ragCfg.isSearchEnabled()) {
+            arr.add(fn("find_related_news",
+                    "语义检索：用一句自然语言描述要找的内容，同时做关键词与语义召回。"
+                            + "用于「某个生意 / 趋势怎么样」这类说不出确切关键词的问题。"
+                            + "查具体公司名、代码、公告原文请用 search_news。",
+                    schema(new Prop("query", "string", "自然语言描述，如「数据中心高功耗服务器的散热生意」"),
+                            new Prop("from", "string", "起始日期 yyyy-MM-dd，缺省为最近 "
+                                    + ragCfg.getDefaultDays() + " 天"),
+                            new Prop("to", "string", "结束日期 yyyy-MM-dd，缺省今天"),
+                            new Prop("limit", "integer", "条数，默认 " + DEFAULT_RELATED_LIMIT
+                                    + "，上限 " + MAX_RELATED_LIMIT)),
+                    List.of("query")));
+        }
         return arr;
     }
 
@@ -69,6 +101,7 @@ public class ToolRegistry {
             case "search_news" -> searchNews(args);
             case "get_news" -> getNews(args);
             case "news_stats" -> newsStats();
+            case "find_related_news" -> findRelatedNews(args);
             default -> throw new IllegalStateException("未知工具：" + name);
         };
     }
@@ -94,12 +127,14 @@ public class ToolRegistry {
         }
         int limit = clampInt(args, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT);
         long before = longArg(args, "before", Long.MAX_VALUE);
-        String pattern = LikePattern.of(q);
-        List<News> items = store.search(pattern, before, limit);
+        List<String> terms = LikePattern.terms(q);
+        // 工具侧只暴露 before(id) 一个游标：beforeTime 传 0 就退回「只按 id 过滤」，
+        // 与旧行为一致。Agent 一次最多取 5 条，翻页极少，不值得为它加第二个必填参数
+        List<News> items = store.search(terms, 0, before, limit);
         if (items.isEmpty()) {
             return "没有匹配「" + q + "」的电报。";
         }
-        long total = store.countSearch(pattern);
+        long total = store.countSearch(terms);
         boolean hasMore = items.size() == limit && total > items.size();
         String head = "匹配「" + q + "」共 " + total + " 条，本页 " + items.size() + " 条"
                 + (hasMore ? "，还有更多（下一次传 before=" + items.get(items.size() - 1).id() + "）" : "，已到底");
@@ -124,6 +159,55 @@ public class ToolRegistry {
         long maxId = store.maxId();
         return "新闻总数: " + total + "   待分析: " + pending + "   已分析: " + analyzed
                 + "   失败: " + failed + "\n最新 id: " + maxId;
+    }
+
+    private String findRelatedNews(JsonNode args) {
+        if (!ragCfg.isSearchEnabled()) {
+            throw new IllegalStateException("语义检索未开启，请用 search_news");
+        }
+        String q = text(args, "query");
+        if (q.isEmpty()) {
+            throw new IllegalStateException("query 不能为空");
+        }
+        int limit = clampInt(args, "limit", DEFAULT_RELATED_LIMIT, 1, MAX_RELATED_LIMIT);
+        LocalDate from = dateArg(args, "from");
+        LocalDate to = dateArg(args, "to");
+
+        RagSearchService.Result result = rag.search(q, from, to, limit, "hybrid");
+        if (result.items().isEmpty()) {
+            return result.note().isBlank() ? "没有找到相关电报。" : "没有找到相关电报：" + result.note();
+        }
+
+        // 按检索给出的顺序回查正文：RRF 名次只在 Result 里，findByIds 不保证顺序
+        Map<Long, News> byId = new HashMap<>();
+        for (News n : store.findByIds(result.items().stream().map(RagSearchService.Item::id).toList())) {
+            byId.put(n.id(), n);
+        }
+        List<News> ordered = result.items().stream()
+                .map(it -> byId.get(it.id()))
+                .filter(Objects::nonNull)
+                .toList();
+        String head = "语义检索「" + q + "」命中 " + ordered.size() + " 条"
+                + (result.degraded() ? "（" + result.note() + "）" : "");
+        // bge-m3 的绝对分数分不开相关与无关（实测无关题也能到 0.60），只能提示模型别把弱候选当证据
+        double top = result.vectorTop();
+        if (top > 0 && top < WEAK_VECTOR) {
+            head += "\n注意：最高相似度只有 " + String.format(java.util.Locale.ROOT, "%.2f", top)
+                    + "，以下条目只是语义相近、未确认与问题相关；材料不足就直接说库里没有依据。";
+        }
+        return head + "\n\n" + joinNews(ordered);
+    }
+
+    private static LocalDate dateArg(JsonNode args, String key) {
+        String raw = text(args, key);
+        if (raw.isEmpty()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(raw);
+        } catch (DateTimeParseException e) {
+            throw new IllegalStateException(key + " 需为 yyyy-MM-dd，收到：" + raw);
+        }
     }
 
     // ---------------------------------------------------------------- 渲染

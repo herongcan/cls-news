@@ -64,6 +64,7 @@ public class NewsController {
     public Map<String, Object> news(@RequestParam(defaultValue = "10") int limit,
                                     @RequestParam(defaultValue = "0") long since,
                                     @RequestParam(defaultValue = "0") long before,
+                                    @RequestParam(defaultValue = "0") long beforeTime,
                                     HttpServletRequest req) {
         int n = Math.max(1, Math.min(limit, 200));
         List<News> rows;
@@ -76,9 +77,15 @@ public class NewsController {
             // 按 hasMore 继续追是前端的责任，这里只如实回答「后面还有没有」
             hasMore = store.hasAfter(nextSince);
         } else if (before > 0) {
-            rows = store.before(before, n);
-            // 只有取满一页才可能还有；不满一页说明到底了
-            hasMore = rows.size() >= n && store.countBefore(before) > rows.size();
+            // 游标是 (发布时间, id) 一对：只给 id 时会漏掉补采条目，见 NewsStore.before 上的说明。
+            // beforeTime 缺省说明是老客户端，退回旧的「只按 id」行为，别直接当成 0 去比时间
+            if (beforeTime > 0) {
+                rows = store.before(beforeTime, before, n);
+                hasMore = rows.size() >= n && store.countBefore(beforeTime, before) > rows.size();
+            } else {
+                rows = store.beforeById(before, n);
+                hasMore = rows.size() >= n && store.countBeforeById(before) > rows.size();
+            }
             // 翻历史不推进增量游标：这一页是更旧的内容，拿它当游标会把中间一大段判成「已看过」
             nextSince = 0;
         } else {
@@ -104,7 +111,8 @@ public class NewsController {
     @GetMapping("/news/search")
     public Map<String, Object> search(@RequestParam(name = "q", required = false) String q,
                                       @RequestParam(defaultValue = "10") int limit,
-                                      @RequestParam(defaultValue = "0") long before) {
+                                      @RequestParam(defaultValue = "0") long before,
+                                      @RequestParam(defaultValue = "0") long beforeTime) {
         int n = Math.max(1, Math.min(limit, 200));
         String kw = q == null ? "" : q.trim();
         if (kw.length() > 50) {
@@ -123,22 +131,19 @@ public class NewsController {
             return body;
         }
 
-        String pattern = likePattern(kw);
+        List<String> terms = LikePattern.terms(kw);
         long cursor = before > 0 ? before : Long.MAX_VALUE;
-        List<News> rows = store.search(pattern, cursor, n);
+        // beforeTime 原样传给 store：0 表示老客户端，store 内部退回只按 id 过滤
+        List<News> rows = store.search(terms, beforeTime, cursor, n);
 
         body.put("items", rows.stream().map(this::toView).toList());
-        body.put("total", store.countSearch(pattern));
+        body.put("total", store.countSearch(terms));
         // 取满一页就认为可能还有：最后一页刚好取满时会多发一次请求拿到空数组，
         // 用一次多余的往返换「不必预先 count 每页剩余」，在 400 条量级上划算。
         body.put("hasMore", rows.size() >= n);
         body.put("maxId", store.maxId());
         body.put("serverTime", Instant.now().getEpochSecond());
         return body;
-    }
-
-    private static String likePattern(String raw) {
-        return LikePattern.of(raw);
     }
 
     @GetMapping("/news/{id}")

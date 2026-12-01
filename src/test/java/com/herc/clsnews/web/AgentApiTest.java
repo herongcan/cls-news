@@ -2,11 +2,13 @@ package com.herc.clsnews.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.herc.clsnews.agent.AgentGate;
 import com.herc.clsnews.agent.AgentResearchService;
 import com.herc.clsnews.agent.AgentRunStore;
 import com.herc.clsnews.agent.ResearchLlm;
 import com.herc.clsnews.agent.ToolRegistry;
 import com.herc.clsnews.config.AppProps;
+import com.herc.clsnews.rag.RagSearchService;
 import com.herc.clsnews.store.NewsStore;
 import com.herc.clsnews.support.TestDb;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +26,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 class AgentApiTest {
@@ -46,13 +49,14 @@ class AgentApiTest {
         runs = new AgentRunStore(jdbc);
         mvc = MockMvcBuilders
                 .standaloneSetup(new AgentController(props, new AgentStreams(),
-                        researchService(), runs))
+                        researchService(), runs, new AgentGate(props)))
                 .build();
     }
 
     private AgentResearchService researchService() {
         return new AgentResearchService(runs, new FakeResearchLlm(),
-                new ToolRegistry(new NewsStore(jdbc), mapper), props, mapper);
+                new ToolRegistry(new NewsStore(jdbc), mapper, mock(RagSearchService.class), props),
+                props, mapper, new AgentGate(props));
     }
 
     private record Resp(int status, JsonNode body) {
@@ -150,6 +154,52 @@ class AgentApiTest {
         Resp r = getJson("/api/agent/threads");
 
         assertThat(r.body().get("items")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("历史详情按账号隔离：别人的会话一律按不存在处理")
+    void threadDetailIsScopedToActor() throws Exception {
+        // 列表隔离了、详情没隔离，是最常见的越权形态：thread_id 可枚举，猜到就能读全文
+        runs.insertResearchRunning("r_y1", "别人的问题", "someone-else", "t_y", null);
+        runs.markResearchSucceeded("r_y1", "{\"text\":\"秘密内容\",\"refs\":[]}", 10, 5, "fake-model", 100);
+
+        Resp r = getJson("/api/agent/threads/t_y");
+
+        assertThat(r.status()).isEqualTo(404);
+        assertThat(r.body().get("code").asText()).isEqualTo("NO_THREAD");
+        assertThat(r.body().toString()).doesNotContain("秘密内容");
+    }
+
+    @Test
+    @DisplayName("用量：尝试数含失败，tokens 与成功侧延迟分开统计")
+    void usageCountsAttemptsIncludingFailures() throws Exception {
+        long now = System.currentTimeMillis() / 1000;
+        seedTurn("r_u1", "t_u", "成功的一次", now, true);
+        seedTurn("r_u2", "t_u", "失败的一次", now, false);
+
+        Resp r = getJson("/api/agent/usage");
+
+        assertThat(r.status()).isEqualTo(200);
+        JsonNode today = r.body().get("today");
+        assertThat(today.get("attempts").asLong()).isEqualTo(2);
+        assertThat(today.get("succeeded").asLong()).isEqualTo(1);
+        assertThat(today.get("failed").asLong()).isEqualTo(1);
+        // 失败那次的 100 输入 token 也要算进来，否则报表少掉最贵的一块
+        assertThat(today.get("tokensIn").asLong()).isEqualTo(200);
+        assertThat(today.get("avgLatencyMs").asLong()).isEqualTo(900);
+        assertThat(r.body().get("caps").get("remaining").asInt()).isEqualTo(99);
+        assertThat(r.body().get("concurrency").get("limit").asInt()).isEqualTo(4);
+        assertThat(r.body().get("recentFailures")).hasSize(1);
+        assertThat(r.body().get("recentFailures").get(0).get("error").asText()).isEqualTo("boom");
+    }
+
+    @Test
+    @DisplayName("用量只对可写账号开放")
+    void usageIsRwOnly() throws Exception {
+        Resp r = read(get("/api/agent/usage").requestAttr(BasicAuthFilter.ROLE_ATTR, "ro"));
+
+        assertThat(r.status()).isEqualTo(403);
+        assertThat(r.body().get("code").asText()).isEqualTo("FORBIDDEN");
     }
 
     static final class FakeResearchLlm implements ResearchLlm {

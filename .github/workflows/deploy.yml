@@ -150,6 +150,9 @@ jobs:
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          # 语义检索的 embedding key。deploy.sh 会优先用环境变量、其次读远端 .env，
+          # 两边都没有时直接失败 —— 少了它不会报错，只会让语义搜索悄悄退化成关键词
+          RAG_EMBEDDING_API_KEY: ${{ secrets.RAG_EMBEDDING_API_KEY }}
           REASON: ${{ inputs.reason }}
         run: |
           echo "触发原因：${REASON:-push 到 main}"

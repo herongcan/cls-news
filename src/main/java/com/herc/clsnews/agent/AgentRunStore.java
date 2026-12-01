@@ -166,14 +166,18 @@ public class AgentRunStore {
     public record TalkRow(long at, String question, String text, List<Long> refs) {
     }
 
-    public List<TalkRow> threadTurns(String threadId) {
+    // 详情必须和列表用同一套归属口径：thread_id 是可枚举的短串（时间戳 + 4 位 hex），
+    // 只按 id 查等于把所有会话都公开了 —— 游客密码写在登录页上，谁都能翻别人的提问
+    public List<TalkRow> threadTurns(String threadId, String actor) {
         if (threadId == null || threadId.isBlank()) {
             return List.of();
         }
+        String who = actor == null ? "" : actor;
         return jdbc.query("""
                 SELECT created_at, params_json, answer_json
                   FROM agent_run
                  WHERE kind = 'research' AND thread_id = ? AND status = 'succeeded'
+                   AND (? = '' OR trigger_by = ?)
                  ORDER BY created_at ASC, id ASC
                 """,
                 (rs, i) -> {
@@ -181,7 +185,57 @@ public class AgentRunStore {
                     return new TalkRow(rs.getLong("created_at"),
                             questionOf(rs.getString("params_json")),
                             textOf(answer), refsOf(answer));
-                }, threadId);
+                }, threadId, who, who);
+    }
+
+    // 成本闸数的是「发起了几次」，不是「成功了几次」：failed 的 run 同样烧掉了
+    // 最多 4 轮模型调用，只数 succeeded 等于给失败路径开了个不封顶的钱包
+    public long countAttemptsSince(long sinceEpoch, String actor) {
+        if (actor == null) {
+            Long v = jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM agent_run WHERE kind='research' AND created_at >= ?
+                    """, Long.class, sinceEpoch);
+            return v == null ? 0 : v;
+        }
+        Long v = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_run
+                 WHERE kind='research' AND created_at >= ? AND trigger_by = ?
+                """, Long.class, sinceEpoch, actor);
+        return v == null ? 0 : v;
+    }
+
+    public record UsageRow(String status, long count, long tokensIn, long tokensOut,
+                           long avgLatencyMs) {
+    }
+
+    public List<UsageRow> usageSince(long sinceEpoch) {
+        return jdbc.query("""
+                SELECT status, COUNT(*) AS n,
+                       COALESCE(SUM(tokens_in), 0) AS ti,
+                       COALESCE(SUM(tokens_out), 0) AS tokn,
+                       COALESCE(CAST(AVG(latency_ms) AS INTEGER), 0) AS ms
+                  FROM agent_run
+                 WHERE kind = 'research' AND created_at >= ?
+                 GROUP BY status
+                """,
+                (rs, i) -> new UsageRow(rs.getString("status"), rs.getLong("n"),
+                        rs.getLong("ti"), rs.getLong("tokn"), rs.getLong("ms")),
+                sinceEpoch);
+    }
+
+    public record FailureRow(long at, String actor, String error) {
+    }
+
+    public List<FailureRow> recentFailures(int limit) {
+        return jdbc.query("""
+                SELECT created_at, trigger_by, error FROM agent_run
+                 WHERE kind = 'research' AND status = 'failed' AND error IS NOT NULL
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT ?
+                """,
+                (rs, i) -> new FailureRow(rs.getLong("created_at"),
+                        rs.getString("trigger_by"), rs.getString("error")),
+                Math.max(1, limit));
     }
 
     private static JsonNode parse(String json) {

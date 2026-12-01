@@ -67,8 +67,14 @@ app:
   agent:
     enabled: ${APP_AGENT:true}
     # 每天最多成功回答几次。数的是 agent_run 里 succeeded 的行数 ——
-    # 失败不产生新的 succeeded 行，所以天然不扣次数。
+    # 失败不产生新的 succeeded 行，所以天然不扣次数。这是体验口径（用户能用几次），
+    # 成本口径在下面 daily-attempt-cap
     daily-cap: ${APP_AGENT_DAILY_CAP:100}
+    # 每天最多「发起」几次，含失败的。失败的 run 一样最多打满 4 轮模型调用，
+    # 只数成功等于给失败路径开一条不封顶的通道。0 = 不限
+    daily-attempt-cap: ${APP_AGENT_DAILY_ATTEMPT_CAP:300}
+    # 同时进行的问答数，拿不到许可立刻 429 BUSY，不排队。0 = 不限
+    max-concurrent: ${APP_AGENT_MAX_CONCURRENT:4}
     # 游客额度。一次自由问答通常多轮工具调用，单价约为单条分析的 20 倍，
     # 所以比 guest-daily-cap（10）保守
     guest-daily-cap: ${APP_AGENT_GUEST_CAP:5}
@@ -89,6 +95,11 @@ app:
     # 会出现「分析能用、问答 401」这种两处代码看起来都对的问题
     api-key: ""
 
+    # 模型客户端实现。legacy = DeepSeekResearchLlm（手写 HTTP），spring-ai = OpenAiChatModel。
+    # 默认 spring-ai：20 组成对实测三项指标达标后于 2026-11-30 切换。
+    # 回滚设 APP_AGENT_MODEL_CLIENT=legacy 重启，run 与会话记录两种实现通用。
+    model-client: ${APP_AGENT_MODEL_CLIENT:spring-ai}
+
     # ---- 供应商能力（见 ProviderCaps）----
     # 换渠道只改这一组配置，不动代码。协议约定都是 OpenAI /chat/completions 兼容，
     # 但「兼容」不等于能力相同：有没有 tools、能不能流、窗口多大，都要显式声明。
@@ -107,6 +118,38 @@ app:
     # 启动链路上不该有「看网络脸色」的步骤。换渠道/换模型时临时打开一次即可，
     # 平时要看结果打 GET /api/agent/provider
     probe-on-start: ${APP_AGENT_PROBE:false}
+
+  # 语义检索（RAG）。默认全关：索引要跑批、检索要调外部接口，先在本机验证召回质量再接流量。
+  rag:
+    # 后台索引任务，开了才会向 embedding 渠道发请求
+    index-enabled: ${APP_RAG_INDEX:false}
+    # 检索接口总开关，关掉后 /api/rag/* 一律 503
+    search-enabled: ${APP_RAG_SEARCH:true}
+    index-interval-ms: 60000
+    # 免费档有固定 TPM，批太大只会换来 429
+    batch-size: 16
+    # 索引是全量，但检索缺省只查最近 N 天：日常问题都带「最近」语义，全表扫没必要
+    default-days: 180
+    top-k: 20
+    # 相似度下限：低于它的向量候选不参与融合。不设下限时每一条新闻都会拿到一个向量名次，
+    # RRF 就退化成「向量里有的优先」，关键词分支等于白算。
+    # 0.45 是 24 题实测的噪声底（正确的最高命中最低到 0.498，无关题最高到 0.599），
+    # 绝对分数分不开相关与无关，只用于剔掉明显不沾边的候选；「有没有依据」交给工具的语气提示
+    min-score: 0.45
+    # 页面入口开放后，检索接口就是唯一的 embedding 额度闸门：按账号算，同一账号被多人共用也只吃一份。
+    # 0 表示不限，本地调试被自己的额度挡住时设 0
+    search-per-minute: ${APP_RAG_SEARCH_PER_MINUTE:30}
+    search-global-per-minute: ${APP_RAG_SEARCH_GLOBAL_PER_MINUTE:120}
+    embedding:
+      base-url: ${RAG_EMBEDDING_BASE_URL:https://api.siliconflow.cn}
+      # 与聊天 key 分开：LlmKey 对非 deepseek 地址会拒绝 auth.json 里的 key，这是防止官方 key 外泄的设计
+      api-key: ${RAG_EMBEDDING_API_KEY:}
+      model: BAAI/bge-m3
+      dimensions: 1024
+      # 模型 + 维度 + 输入格式一起绑版本。换模型必须换版本号并全量重算，
+      # 否则查询向量和文档向量不在同一空间，检索结果会静默变差
+      index-version: bge-m3-1024-v1
+      timeout-ms: 15000
 
   http:
     timeout-ms: 12000
@@ -163,3 +206,17 @@ logging:
   pattern:
     # 带日期：上线后日志要跨天留存，只有 HH:mm:ss 无法定位是哪天出的问题
     console: "%d{yyyy-MM-dd HH:mm:ss} %-5level %-28logger{0} - %msg%n"
+
+# 运维观测。只开 health 与 metrics：env / configprops 会把密钥和全部配置吐出来，
+# 而 /actuator/** 由 BasicAuthFilter 统一要求 Bearer，任何角色都能 GET，别往里加。
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      show-details: never
+  metrics:
+    tags:
+      application: cls-news

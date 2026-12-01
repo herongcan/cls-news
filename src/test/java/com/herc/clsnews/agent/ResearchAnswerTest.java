@@ -28,6 +28,16 @@ class ResearchAnswerTest {
     }
 
     @Test
+    @DisplayName("写成 [[#12]] 也认，并统一成 [[12]]")
+    void acceptsHashPrefixedRefs() {
+        ResearchAnswer a = ResearchAnswer.extract(
+                "降费措施 [[#12]] 与 [[13]]",
+                Set.of(12L, 13L));
+        assertThat(a.refs()).containsExactly(12L, 13L);
+        assertThat(a.text()).doesNotContain("[[#12]]").contains("[[12]]");
+    }
+
+    @Test
     @DisplayName("正文原样保留，含被剥掉的标记")
     void keepsRawText() {
         ResearchAnswer a = ResearchAnswer.extract(

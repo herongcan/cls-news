@@ -1,6 +1,6 @@
 name: deploy
 
-# 把 main 上的代码变成线上容器。
+# 手动指定通过 main CI 的 JAR，从对应提交构建线上容器。
 #
 # 几个不是随手选的设定，改之前先看清原因：
 #
@@ -23,22 +23,22 @@ name: deploy
 #   DEEPSEEK_API_KEY  可选。不配就沿用远端 /opt/cls-news/.env 里已有的 key。
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - '**.md'
-      - 'deploy/laptop/**'
-      - 'tools/eval/**'
-      # MCP server 是独立于应用的旁路工具（跑在使用者本机），改它不需要重新发版
-      - 'tools/mcp/**'
   workflow_dispatch:
     inputs:
+      artifact_id:
+        description: 'CI Summary 中的数字 Artifact ID（发版和回滚共用）'
+        required: true
+        type: string
       reason:
         description: '发版原因（只写进运行记录，便于回溯）'
         required: false
         default: 'manual'
+        type: string
+
+run-name: 部署 Artifact ${{ inputs.artifact_id }}
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -49,51 +49,91 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
-      - name: 检出代码
-        uses: actions/checkout@v4
-
-      - name: 装 JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: maven
-
-      - name: 缓存 Maven Wrapper 下载的 Maven 本体
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/wrapper
-          key: mvnw-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
-          restore-keys: mvnw-${{ runner.os }}-
-
-      # 这里跳过测试，不是因为没测试（仓库里有 185 条，`ci.yml` 逐条跑过），
-      # 而是因为同一个 commit 的测试已经由 ci.yml 判过了：部署再跑一遍只是把
-      # 上线时间翻倍，挡不住任何 ci 挡不住的东西。真要拦，就拦在 ci 那一关。
-      # 反过来说，千万别把 ci.yml 里的测试去掉 —— 那之后这里就是最后一道门。
-      # 用 ./mvnw：Maven 版本锁在仓库里，和本地、云效跑的是同一个版本。
-      - name: 打包
-        run: ./mvnw -B -DskipTests package
-
-      - name: 校验产物
+      - name: 校验产物来源与 CI 结果
+        id: release
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          JAR=target/cls-news-0.1.0.jar
-          if [ ! -f "$JAR" ]; then
-            echo "::error::打包后找不到 $JAR"
+          if [[ ! "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::artifact_id 必须是 CI Summary 中的数字 ID"
             exit 1
           fi
-          ls -lh "$JAR"
-          # 确认是 Spring Boot 可执行 fat jar。
-          # 不是的话服务器上会报 no main manifest attribute，得先往上翻日志才看得出来。
-          if ! unzip -l "$JAR" | grep -q 'BOOT-INF/'; then
-            echo "::error::$JAR 不是 Spring Boot fat jar，检查 spring-boot-maven-plugin 是否生效"
+
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID")
+          if ! jq -e --arg id "$ARTIFACT_ID" \
+            '(.id | tostring) == $id and .expired == false' <<< "$artifact" > /dev/null; then
+            echo "::error::指定的产物已过期或无效"
             exit 1
           fi
+
+          sha=$(jq -er '.workflow_run.head_sha' <<< "$artifact")
+          run_id=$(jq -er '.workflow_run.id' <<< "$artifact")
+          name=$(jq -er '.name' <<< "$artifact")
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ || ! "$run_id" =~ ^[1-9][0-9]*$ || \
+                ! "$name" =~ ^cls-news-${sha}-[1-9][0-9]*$ ]]; then
+            echo "::error::指定的产物不是 cls-news 发版 JAR"
+            exit 1
+          fi
+
+          ci_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml" --jq '.id')
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")
+          if ! jq -e --arg ci_id "$ci_id" --arg repo_id "$GITHUB_REPOSITORY_ID" --arg sha "$sha" '
+            (.workflow_id | tostring) == $ci_id and
+            (.repository.id | tostring) == $repo_id and
+            (.head_repository.id | tostring) == $repo_id and
+            .event == "push" and .head_branch == "main" and .head_sha == $sha and
+            .status == "completed" and .conclusion == "success"
+          ' <<< "$run" > /dev/null; then
+            echo "::error::产物必须来自本仓库 main 分支 push 触发且整体成功的 ci.yml"
+            exit 1
+          fi
+
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: 检出产物对应的提交
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          persist-credentials: false
+
+      - name: 下载并校验指定的 JAR
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive=$(mktemp -d)
+          trap 'rm -rf "$archive"' EXIT
+          curl --fail --silent --show-error --location \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
+            -o "$archive/artifact.zip"
+
+          jar_name=cls-news-0.1.0.jar
+          entries=$(unzip -Z1 "$archive/artifact.zip")
+          if [[ "$entries" != "$jar_name" ]]; then
+            echo "::error::产物 ZIP 必须只包含 $jar_name"
+            exit 1
+          fi
+
+          unzip -p "$archive/artifact.zip" "$jar_name" > "$archive/$jar_name"
+          unzip -Z1 "$archive/$jar_name" > "$archive/jar-entries.txt"
+          if ! grep -q '^BOOT-INF/classes/' "$archive/jar-entries.txt"; then
+            echo "::error::$jar_name 缺少 Spring Boot 应用类"
+            exit 1
+          fi
+          mkdir -p target
+          mv "$archive/$jar_name" "target/$jar_name"
 
       - name: 配置 SSH
+        id: ssh
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
@@ -155,14 +195,22 @@ jobs:
           RAG_EMBEDDING_API_KEY: ${{ secrets.RAG_EMBEDDING_API_KEY }}
           REASON: ${{ inputs.reason }}
         run: |
-          echo "触发原因：${REASON:-push 到 main}"
+          echo "触发原因：${REASON:-manual}"
           chmod +x deploy/cloud/deploy.sh
           ./deploy/cloud/deploy.sh "root@$SSH_HOST"
+
+      - name: 记录已部署版本
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          printf '### 部署成功\n\n- Artifact ID `%s`\n- Commit `%s`\n' \
+            "$ARTIFACT_ID" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       # 失败了自动把远端日志打到 job 输出里。
       # 否则得等人有空 ssh 上去，这段时间线上是坏的却没人知道坏在哪。
       - name: 失败时抓远端日志
-        if: failure()
+        if: failure() && steps.ssh.outcome == 'success'
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
         run: |

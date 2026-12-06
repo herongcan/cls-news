@@ -362,6 +362,24 @@ jobs:
           fi
           echo "全部断言通过"
 
+      - name: 保存通过后端冒烟的发版 JAR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: release_jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: cls-news-${{ github.sha }}-${{ github.run_attempt }}
+          path: target/cls-news-0.1.0.jar
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 记录发版产物 ID
+        if: steps.release_jar.outcome == 'success'
+        env:
+          ARTIFACT_ID: ${{ steps.release_jar.outputs.artifact-id }}
+        run: |
+          printf '### 发版产物\n\n- Artifact ID `%s`\n- Commit `%s`\n\n整个 CI 成功后，可用此 ID 手动发版。\n' \
+            "$ARTIFACT_ID" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
       - name: 失败时上传后端日志
         if: failure()
         uses: actions/upload-artifact@v4

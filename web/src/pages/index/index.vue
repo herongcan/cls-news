@@ -316,6 +316,14 @@ function onMoreTap(): void {
   if (state.value === 'idle') void loadMore()
 }
 
+// 页脚的备案号。只有 H5 有页脚（见模板里的 #ifdef），所以这里也只编进 H5，
+// 否则小程序包里会留一个永远调不到、还引用了 window 的函数。
+function openBeian(): void {
+  // #ifdef H5
+  window.location.href = 'https://beian.miit.gov.cn/'
+  // #endif
+}
+
 const TOP_MIN = 84
 
 type Rect = { top: number; height: number; bottom: number }
@@ -538,6 +546,19 @@ function dismissNotice(): void {
       </view>
 
       <view class="more" :class="state" @tap="onMoreTap">{{ moreText }}</view>
+
+      <!--
+        ICP 备案号：工信部要求网站在首页底部显著位置标明备案号并链接到查询系统。
+        尾部 -1 是本站的「网站备案号」序号（粤ICP备2026197923号是主体备案号），
+        阿里云备案详情里「关联网站备案号」写的就是带 -1 的那个，照抄。
+        只在 H5 渲染 —— 小程序主体是平台侧的资质，页面上挂这个号没有意义。
+        公安联网备案通过后，在这里再加一行公安备案号（图标 + 编号 + beian.mps.gov.cn 链接）。
+      -->
+      <!-- #ifdef H5 -->
+      <view class="beian" @tap="openBeian">
+        <text class="beian-num">粤ICP备2026197923号-1</text>
+      </view>
+      <!-- #endif -->
 
       <!-- 问答入口：会动的小机器人，点开聊天窗口 -->
       <AskBot :light="theme.resolved === 'light'" @open="chatOpen = true" />
@@ -980,6 +1001,26 @@ function dismissNotice(): void {
   text-decoration: underline;
   text-underline-offset: 4px;
   cursor: pointer;
+}
+
+/* 备案号。11px 是故意的：写成 12px 就和上面的 .more 一个字号，
+   读起来像正文尾巴；小一号才读得懂是页脚。 */
+.beian {
+  padding: 2px 20px 30px;
+  text-align: center;
+}
+.beian-num {
+  font-size: 11px;
+  color: var(--dim);
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.2s;
+}
+.beian-num:hover {
+  text-decoration-color: var(--line-2);
 }
 
 .gate {

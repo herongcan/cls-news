@@ -41,7 +41,7 @@ RUN apt-get update \
     && mkdir -p /app/data && chown -R app:app /app
 
 WORKDIR /app
-COPY --from=build --chown=app:app /src/target/cls-news-0.1.0.jar /app/app.jar
+COPY --from=build --chown=app:app /src/target/cls-news-0.2.0.jar /app/app.jar
 
 USER app
 

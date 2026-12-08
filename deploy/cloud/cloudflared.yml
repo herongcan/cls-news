@@ -1,6 +1,21 @@
 # Cloudflare Tunnel 配置（放在服务器 /etc/cloudflared/config.yml）
 #
-# 为什么用 tunnel 而不是 Caddy：域名没有 ICP 备案，直连 80/443 会被运营商按
+# 【2026-12-04 起不再是对外入口】
+# 域名已完成 ICP 备案（粤ICP备2026197923号，接入商阿里云），对外流量改走
+# A 记录 → ECS → Nginx:443（见 deploy/cloud/nginx/cls-news.conf）。
+#
+# 为什么必须让位：备案把域名绑在接入商上，阿里云核查的是「解析是否指向自己 + 页面是否与
+# 备案一致」。隧道记录解析到 <id>.cfargotunnel.com、流量从境外边缘回源，属于接入信息不实，
+# 轻则整改、重则注销备案。技术上网关还能通，但合规上这条路已经关了。
+#
+# 这份配置保留的价值只有两个：
+#   1. 回滚 —— Nginx/证书彻底搞不定时，把 DNS 换回隧道记录，几分钟能恢复访问；
+#   2. 排障 —— 想确认「问题在源站还是在链路」时，从隧道和直连各打一次。
+# 平时 cloudflared 可以停掉（systemctl disable --now cloudflared），想留着也不影响备案，
+# 只要 DNS 里没有隧道记录指向它 —— 只装着不接流量是安全的。
+#
+# 原文保留（当时的决策依据，不是现在的口径）：
+# 为什么当初用 tunnel 而不是 Caddy：域名没有 ICP 备案，直连 80/443 会被运营商按
 # Host 头拦掉。tunnel 是**出站**长连接 —— 本机主动连 Cloudflare 边缘，公网没有
 # 任何入站端口，请求从边缘顺着这条连接推进来，不经过备案拦截那一层。
 #
@@ -17,8 +32,8 @@ credentials-file: /etc/cloudflared/2cc19420-d362-4e61-b12c-d668d9e44859.json
 protocol: http2
 
 ingress:
-  # 只能走 localhost：应用容器把 8080 发布在宿主机上（BIND_ADDR=0.0.0.0），
-  # 127.0.0.1:8080 能通，而公网 8080 应该在安全组里关掉。
+  # 只能走 localhost：容器把 8080 绑在 127.0.0.1（BIND_ADDR=127.0.0.1），
+  # 公网侧 8080 在安全组里是关的。Nginx 也是从同一个地址取源站。
   - hostname: news.herongcan.icu
     service: http://127.0.0.1:8080
     originRequest:

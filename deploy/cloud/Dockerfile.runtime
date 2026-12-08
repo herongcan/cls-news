@@ -7,7 +7,7 @@
 #      「Killed」，看起来像网络问题，其实查半天是内存。
 #   3. jar 在本地打，出错能立刻看到，不用 ssh 上去翻半天的构建日志。
 #
-# jar 由 deploy.sh 在本地构建好再同步上来，构建上下文里必须有 target/cls-news-0.1.0.jar。
+# jar 由 deploy.sh 在本地构建好再同步上来，构建上下文里必须有 target/cls-news-0.2.0.jar。
 ARG JRE_IMAGE=eclipse-temurin:17-jre
 FROM ${JRE_IMAGE}
 
@@ -22,7 +22,7 @@ RUN apt-get update \
     && mkdir -p /app/data && chown -R app:app /app
 
 WORKDIR /app
-COPY target/cls-news-0.1.0.jar /app/app.jar
+COPY target/cls-news-0.2.0.jar /app/app.jar
 RUN chown app:app /app/app.jar
 
 USER app

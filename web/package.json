@@ -1,6 +1,6 @@
 {
   "name": "cls-news-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "财经快讯分析助手前端（uni-app + Vue3 + TS，一套代码出 H5 与微信小程序）",
   "scripts": {

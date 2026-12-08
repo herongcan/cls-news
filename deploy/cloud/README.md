@@ -33,21 +33,22 @@
 
 ```
 协议类型：自定义 TCP
-端口范围：8080/8080
-授权对象：0.0.0.0/0
-备注：cls-news 访问端口
+端口范围：80/80      备注：ACME 挑战 + 跳 HTTPS
+协议类型：自定义 TCP
+端口范围：443/443    备注：cls-news 对外唯一入口（Nginx）
 ```
 
-**22 也必须对 `0.0.0.0/0` 开放** —— GitHub Actions 的 runner 在境外，收紧到自己家 IP 会让自动发版直接失效
+**22 也必须对 `0.0.0.0/0` 开放** —— GitHub Actions 的 runner 在境外，收紧到自己家 IP 会让 Actions 发版连不上服务器
 （报错是「连不上」，看着像密钥问题）。
 
-**80/443 不需要开，以后也不需要**：HTTPS 走 Cloudflare Tunnel（出站长连接，公网零入站端口），
-见第五节。8080 是现在唯一的入站业务端口；隧道稳定后这一步可以收掉。
+**8080 不要开。** 容器已绑 `127.0.0.1`（`BIND_ADDR=127.0.0.1`），对外只有 Nginx。
+只有一种情况临时开：Nginx 彻底起不来、急着给人访问 —— 那就同时把 `BIND_ADDR` 改成
+`0.0.0.0` 重跑，用完两处一起收回。
 
-> 为什么用 8080 不用 80：国内服务器**用 IP 访问 80 端口不需要备案，但用域名必须备案**。
-> 注意备案拦截按 HTTP Host 头判定、**与端口无关**：域名没备案时，走 80 和走 8080
-> 都会返回运营商的拦截页。所以「换个非标端口就能用域名」是不成立的，
-> 只有三条路：备案、继续用 IP 直连、或者走 Cloudflare Tunnel（第五节，已采用）。
+> 历史沿革（别照着做）：备案前是「只开 22 + 8080，80/443 永远不开」，靠 Cloudflare Tunnel
+> 出站长连接绕开未备案拦截。2026-12-04 备案通过（粤ICP备2026197923号）后这条路必须让位 ——
+> 阿里云会核查解析是否指向自己的 IP，隧道记录解析到 `*.cfargotunnel.com`、流量从境外回源，
+> 会被判接入信息不实。现在 80/443 必须开，HTTPS 由本机 Let's Encrypt 兜住。
 
 
 ### 2. 加 swap（内存越小越不能省）
@@ -90,7 +91,7 @@ docker compose version     # 期望 Docker Compose version v2.x
 
 ## 三、部署（在你自己的 Mac 上执行）
 
-> **日常发版不用这一节**：现在推 `main` 就由 GitHub Actions 自动发版（见 [../../DEPLOY.md](../../DEPLOY.md) 第四节）。
+> 日常发版在 GitHub Actions 手动选择 CI 产物，操作见[部署指南](../../DEPLOY.md#四发版与回滚)。本节用于命令行部署。
 > 这里的命令用于**首次装机**、Actions 出故障时的应急、以及换机器重来一遍。
 
 ### 前置：配置免密登录
@@ -139,7 +140,7 @@ ssh root@IP 'docker --version && docker compose version'   # 要有 compose v2
 cd cls-news
 export JAVA_HOME=/opt/homebrew/opt/openjdk
 ./mvnw -q -B -DskipTests package
-ls -l target/cls-news-0.1.0.jar        # 约 36MB
+ls -l target/cls-news-0.2.0.jar        # 约 36MB
 ```
 
 > 用 `./mvnw`（Maven 3.9.9，版本锁在仓库里），不要用系统的 `mvn`——本机可能是 3.5.9，
@@ -154,7 +155,7 @@ ls -l target/cls-news-0.1.0.jar        # 约 36MB
 ssh root@IP 'mkdir -p /opt/cls-news'
 rsync -az --delete \
   --exclude '.git' --exclude '.idea' --exclude '*.iml' \
-  --include 'target/' --include 'target/cls-news-0.1.0.jar' --exclude 'target/*' \
+  --include 'target/' --include 'target/cls-news-0.2.0.jar' --exclude 'target/*' \
   --exclude 'data' --exclude 'logs' --exclude '.env' --exclude '*.log' \
   ./ root@IP:/opt/cls-news/
 ```
@@ -169,7 +170,8 @@ DB_PATH=/app/data/news.db
 APP_AUTH=true
 APP_USER=admin
 APP_PASSWORD=换成你自己的密码
-BIND_ADDR=0.0.0.0
+BIND_ADDR=127.0.0.1
+APP_TRUST_XFF=true
 HOST_PORT=8080
 MEM_LIMIT=512m
 DOCKERFILE=deploy/cloud/Dockerfile.runtime
@@ -210,48 +212,46 @@ for i in $(seq 1 30); do
 done
 ```
 
-**6. 验收**（三条都过才算成）
+**6. 接 HTTPS**（备案通过后这一步是必须的，见 `setup-https.sh`）
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://IP:8080/healthz           # 200
-curl -s -o /dev/null -w '%{http_code}\n' http://IP:8080/api/news          # 401
-# 密码只用来换票，换完带上 Bearer 再查：
-TOK=$(curl -s -X POST -u admin:密码 http://IP:8080/api/auth/token \
-      | python3 -c 'import sys,json;print(json.load(sys.stdin)["accessToken"])')
-curl -s -H "Authorization: Bearer $TOK" http://IP:8080/api/status | python3 -m json.tool
+sudo DOMAIN=news.herongcan.icu EMAIL=你的邮箱 ./deploy/cloud/setup-https.sh
 ```
 
-> `curl -u admin:密码 http://IP:8080/api/news` 现在拿到的是 **401**，不是数据 ——
+**7. 验收**（三条都过才算成）
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://news.herongcan.icu/healthz          # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://news.herongcan.icu/api/news         # 401
+# 密码只用来换票，换完带上 Bearer 再查：
+TOK=$(curl -s -X POST -u admin:密码 https://news.herongcan.icu/api/auth/token \
+      | python3 -c 'import sys,json;print(json.load(sys.stdin)["accessToken"])')
+curl -s -H "Authorization: Bearer $TOK" https://news.herongcan.icu/api/status | python3 -m json.tool
+```
+
+> `curl -u admin:密码 https://域名/api/news` 现在拿到的是 **401**，不是数据 ——
 > 密码不能直连业务接口，只能换票（见下面「会话与重启」）。
 
 第 3 条重点看 `analysisReady`：`false` 说明 `.env` 里的 key 没生效，
 同事点「分析」只会拿到 503。
 
-**7. 回滚**（注意：这不是「回到上一个版本」）
+**7. 回滚**
 
-镜像 tag 固定 `cls-news:0.1.0`，每次发版直接覆盖，所以本地没有「上一版镜像」可用：
-
-```bash
-# 只是重启当前版本，不换代码 —— 别把它当回滚
-ssh root@IP 'cd /opt/cls-news && docker compose down && docker compose up -d'
-```
-
-真正回滚：`git revert <坏提交>` → 推 `main` 重新发一次。数据在命名卷 `cls-news_cls-data` 里，
-`down` 不会丢；**`down -v` 会丢**。
+在 GitHub **Actions → deploy → Run workflow** 选择 `main`，填写之前成功部署的 Artifact ID。旧 JAR 仍在保留期内时，流水线会用它重建容器。SQLite 数据继续保存在命名卷 `cls-news_cls-data`。如果新版修改过表结构，先确认旧版与当前数据库兼容。
 
 ### 部署完的自检
 
 ```bash
 # 1. 健康检查（不需要密码，返回 UP 就是活的）
-curl http://你的公网IP:8080/healthz
+curl https://news.herongcan.icu/healthz
 
 # 2. 鉴权是否生效（不带凭据应该 401）
-curl -i http://你的公网IP:8080/api/news | head -3
+curl -i https://news.herongcan.icu/api/news | head -3
 
 # 3. 换票 + 带票访问应该 200
-TOK=$(curl -s -X POST -u admin:密码 http://你的公网IP:8080/api/auth/token \
+TOK=$(curl -s -X POST -u admin:密码 https://news.herongcan.icu/api/auth/token \
       | python3 -c 'import sys,json;print(json.load(sys.stdin)["accessToken"])')
-curl -s -H "Authorization: Bearer $TOK" http://你的公网IP:8080/api/news | head -c 200
+curl -s -H "Authorization: Bearer $TOK" https://news.herongcan.icu/api/news | head -c 200
 ```
 
 三条都对了，再打开浏览器确认页面能出列表。
@@ -268,9 +268,9 @@ ssh root@IP 'cd /opt/cls-news && docker compose logs -f --tail=50'
 ssh root@IP 'cd /opt/cls-news && docker compose restart'
 
 # 看采集和分析进度（走 API，最省事；先换一张票）
-TOK=$(curl -s -X POST -u admin:密码 http://IP:8080/api/auth/token \
+TOK=$(curl -s -X POST -u admin:密码 https://news.herongcan.icu/api/auth/token \
       | python3 -c 'import sys,json;print(json.load(sys.stdin)["accessToken"])')
-curl -s -H "Authorization: Bearer $TOK" http://IP:8080/api/status | python3 -m json.tool
+curl -s -H "Authorization: Bearer $TOK" https://news.herongcan.icu/api/status | python3 -m json.tool
 
 # 查库：运行镜像是 JRE，里面没有 sqlite3，别用 docker compose exec 去查。
 # 宿主机装了 sqlite3 才能这么读；加 -readonly，别在线上库上抢写锁。
@@ -306,13 +306,13 @@ ssh root@IP "sqlite3 -readonly /var/lib/docker/volumes/cls-news_cls-data/_data/n
 **明细有接口了，优先用它**（`/api/visits/logs`，走 Bearer 令牌，形状按命令行设计）：
 
 ```bash
-TOK=$(curl -s -X POST -u admin:密码 'http://IP:8080/api/auth/token' \
+TOK=$(curl -s -X POST -u admin:密码 'https://news.herongcan.icu/api/auth/token' \
       | python3 -c 'import sys,json;print(json.load(sys.stdin)["accessToken"])')
-curl -s -H "Authorization: Bearer $TOK" 'http://IP:8080/api/visits/logs'                 # 今天最新 50 条
-curl -s -H "Authorization: Bearer $TOK" 'http://IP:8080/api/visits/logs?day=2026-11-12'   # 指定日期
-curl -s -H "Authorization: Bearer $TOK" 'http://IP:8080/api/visits/logs?ip=114.247.'      # IP 前缀
-curl -s -H "Authorization: Bearer $TOK" 'http://IP:8080/api/visits/logs?device=wechat'    # 只看微信
-curl -s -H "Authorization: Bearer $TOK" 'http://IP:8080/api/visits/logs?format=csv' -o visits.csv
+curl -s -H "Authorization: Bearer $TOK" 'https://news.herongcan.icu/api/visits/logs'                 # 今天最新 50 条
+curl -s -H "Authorization: Bearer $TOK" 'https://news.herongcan.icu/api/visits/logs?day=2026-11-12'   # 指定日期
+curl -s -H "Authorization: Bearer $TOK" 'https://news.herongcan.icu/api/visits/logs?ip=114.247.'      # IP 前缀
+curl -s -H "Authorization: Bearer $TOK" 'https://news.herongcan.icu/api/visits/logs?device=wechat'    # 只看微信
+curl -s -H "Authorization: Bearer $TOK" 'https://news.herongcan.icu/api/visits/logs?format=csv' -o visits.csv
 ```
 
 需要聚合口径（设备分布、按日 UV、疑似爬虫）时再查库：
@@ -353,7 +353,7 @@ ssh root@IP "sqlite3 -header -column $D \
 
 ### 更新代码
 
-**常规路径是推 `main`**，GitHub Actions 编译 + rsync + `compose up -d --build`，实测 56 秒，不用开终端。
+从 `main` 的成功 CI Summary 复制 Artifact ID，在 **Actions → deploy** 手动部署。服务器收到 JAR 后执行 `docker compose up -d --build`。
 
 手动兜底（Actions 挂了、或想临时推一版）：
 
@@ -368,7 +368,7 @@ ssh root@IP "sqlite3 -header -column $D \
 >
 > - 只手改远端 `/opt/cls-news/.env` 里的密码 → **下一次发版会被覆盖回默认值**，同事突然又能用老密码进；
 > - 想永久改：`APP_PASSWORD=新密码 ./deploy/cloud/deploy.sh root@IP`，**并且**在仓库 Secrets 里加
->   `APP_PASSWORD` 让流水线也传（现在 workflow 没接这个 secret，不接的话每次自动发版又会被重置）。
+>   `APP_PASSWORD` 让流水线也传（现在 workflow 没接这个 secret，不接的话下次通过 Actions 发版时会重置）。
 >
 > 这条是当前设计的一个真实缺口，比「文档没写全」严重 —— 换密码前务必两边一起改。
 
@@ -532,20 +532,42 @@ cd /opt/cls-news && docker compose logs --tail=80
 
 ## 五、两个你必须知道的限制
 
-### 1. HTTPS：走 Cloudflare Tunnel（2026-11-16 上线）
+### 1. HTTPS：Nginx + Let's Encrypt（2026-12-04 起）
 
-**当前入口：`https://news.herongcan.icu`**，证书由 Cloudflare 边缘签发，源站不装证书、不开 80/443。
+**当前入口：`https://news.herongcan.icu`** —— A 记录直连 ECS，Nginx 监听 443 反代
+`127.0.0.1:8080`，证书由 certbot（webroot）签发，`certbot.timer` 自动续期。
 
-为什么是这条路，而不是 Caddy：**域名没有 ICP 备案**，直连 80/443 会被运营商按 Host 头拦掉（跟端口无关，
+```bash
+sudo DOMAIN=news.herongcan.icu EMAIL=你的邮箱 ./deploy/cloud/setup-https.sh
+```
+
+配置在 [nginx/cls-news.conf](nginx/cls-news.conf)。改它之前先知道两个地方不能丢：
+
+- `location = /api/agent/research/stream` 里的 `proxy_buffering off` —— 丢了以后问答会
+  「卡十几秒然后整段答案一次冒出」，看起来像模型慢，实际是 Nginx 在攒缓冲。
+- `X-Forwarded-For` / `X-Real-IP` 两行 —— 丢了访客统计全是 `127.0.0.1`，而且不报错。
+
+为什么不再用 Tunnel：备案号粤ICP备2026197923号，接入商是阿里云。备案把域名绑在接入商身上，
+阿里云核查「解析是否指向自己的 IP、页面是否与备案一致」；隧道记录解析到
+`<id>.cfargotunnel.com`、流量从境外边缘回源，属于接入信息不实，可能被注销备案。
+技术上还能通，合规上这条路已经关了。
+
+#### 附：已退役的 Cloudflare Tunnel（2026-11-16 → 2026-12-04）
+
+以下是当时实测出来的细节，**留作回滚参考**，别再照着做首次部署。
+
+当年的选择理由：域名没有 ICP 备案，直连 80/443 会被运营商按 Host 头拦掉（跟端口无关，
 换 8080 一样拦）；而 Let's Encrypt / ZeroSSL **都不给裸 IP 签 DV 证书**，自签会满屏红警告。
-Tunnel 绕开了这两条：它是**出站**长连接 —— 本机主动连 Cloudflare 边缘，公网没有任何入站端口，
-请求从边缘顺着这条连接推进来，不经过备案拦截那一层。
+Tunnel 是**出站**长连接 —— 本机主动连 Cloudflare 边缘，公网没有入站端口，不经过拦截那一层。
 
 ```
 用户 → 最近的 Cloudflare 边缘 → (QUIC/HTTP2 出站隧道) → 本机 cloudflared → 127.0.0.1:8080
 ```
 
-#### 组成（都已就位）
+回滚方式：DNS 里把 `news` 改回隧道记录（橙云），`systemctl start cloudflared`，
+再把安全组的 80/443 收掉。五分钟能恢复，代价是备案随时可能被核查出来。
+
+#### 当年的组成（现状：已停用，文件都还在）
 
 | 位置 | 内容 |
 |---|---|
@@ -553,10 +575,11 @@ Tunnel 绕开了这两条：它是**出站**长连接 —— 本机主动连 Clo
 | `/etc/cloudflared/config.yml` | 配置，仓库里那份是 `deploy/cloud/cloudflared.yml`（`tunnel:` 里的 ID 是这台的，别拿去别的机器用） |
 | `/etc/cloudflared/<tunnel-id>.json` | 隧道凭据，权限 600，**泄漏等于把这条隧道交出去** |
 | systemd | `cloudflared.service`，`restart` 重启、`journalctl -u cloudflared -f` 看日志 |
-| DNS | `news.herongcan.icu` CNAME → `<tunnel-id>.cfargotunnel.com`（橙云代理必须开着） |
-| `.env` | `APP_TRUST_XFF=true` |
+| DNS | ~~`news.herongcan.icu` CNAME → `<tunnel-id>.cfargotunnel.com`（橙云）~~ **已改为 A 记录 + 灰云** |
+| `.env` | `APP_TRUST_XFF=true`（Nginx 时代同样需要） |
 
-域名的 NS 早就在 Cloudflare（`may.ns` / `bob.ns`），所以这一步没碰注册商。
+域名的 NS 一直在 Cloudflare（`may.ns` / `bob.ns`），所以换解析没碰注册商。
+注意：NS 留在 Cloudflare 不影响备案，核查看的是解析结果指向哪里，不是 NS 在哪。
 
 #### 为什么 `protocol: http2` 而不是默认的 quic
 
@@ -667,20 +690,21 @@ ssh root@IP 'curl -s http://127.0.0.1:20241/metrics | grep -E "ha_connections|re
 3. **`vip` / `X-Forwarded-For` 只信最左段。** 见 `ClientIp.of()`：`trustForwarded=true` 时取 XFF 第一个逗号前的部分。
    多级代理（CDN 套 CDN）时这会取到上一跳代理的地址，不是真实客户端。
 
-#### 想换成更快的那两条路
+#### 想换成更快的路 —— 2026-12-04 已落地
 
-| 备选 | 适合 | 代价 |
-|---|---|---|
-| 香港 / 新加坡轻量（域名直接 A 记录 + Caddy） | 正经给一批人用 | 迁机器、迁库（单文件 SQLite，`backup.sh` 已有 rsync 逻辑）、约 24–30 元/月 |
-| 境内 + ICP 备案 | 长期方案 | 备案要包年包月实例 + 剩余 > 3 个月，等 1–3 周 |
+当时列了三条，最后走的是第一条：
 
-两条路的核心差别只是「谁来签证书」：Caddy 一行 `reverse_proxy` 就自动签 Let's Encrypt。
-但**必须同时改三处**，否则起点是 Caddy 起不来、终点是 8080 把 HTTPS 绕过去：
+| 备选 | 结论 |
+|---|---|
+| 境内 ECS + ICP 备案 + Nginx/LE | **已采用**。2026-12-04 备案通过（粤ICP备2026197923号），A 记录直连 + Let's Encrypt |
+| 香港 / 新加坡轻量 + Caddy | 放弃。财联社对海外 IP 有风控，采集会「时好时坏」 |
+| 裸 IP + 自签证书（8443） | 退役。浏览器红警告，只适合自己临时看 |
 
-1. `/opt/cls-news/.env` 里 `BIND_ADDR=127.0.0.1`（只监听本机，让 Caddy 独占公网）；
-2. `deploy/cloud/deploy.sh` 里 `echo "BIND_ADDR=0.0.0.0"` 改成 `127.0.0.1` —— **不能只改 .env**，
-   脚本每次发版都会重写 `.env`，只改文件会在下一次部署后恢复成 0.0.0.0；
-3. 安全组收掉 8080（只留 22/80/443）。
+当初写下的「必须同时改三处」现在已经是仓库里的默认值，不用再手动改：
+
+1. `docker-compose.yml` 的端口绑定默认 `127.0.0.1`；
+2. `deploy.sh` 写 `.env` 时用 `BIND_ADDR=${BIND_ADDR:-127.0.0.1}`、`APP_TRUST_XFF` 默认 `true`；
+3. 安全组只留 22 / 80 / 443，8080 关掉。
 
 ### 2. DeepSeek 余额要盯
 
@@ -717,7 +741,7 @@ ssh root@IP 'docker pull docker.m.daocloud.io/library/eclipse-temurin:17-jre \
 | `dockerpull.org` | 超时 |
 | `mirror.ccs.tencentyun.com` | 超时（在阿里云上访问不到） |
 
-### 报 `COPY target/cls-news-0.1.0.jar: not found`
+### 报 `COPY target/cls-news-0.2.0.jar: not found`
 
 不是 rsync 没传上去，是 **`.dockerignore` 把 `target/` 整体排除了**。
 
@@ -726,7 +750,7 @@ Docker 的忽略规则和 gitignore 一样：**父目录被整体排除后，`!`
 
 ```
 target/*
-!target/cls-news-0.1.0.jar
+!target/cls-news-0.2.0.jar
 ```
 
 ### Ubuntu 24.04 的 sshd 默认拒绝密码登录
@@ -743,9 +767,9 @@ target/*
 
 ```bash
 # 推荐：走 API 的 stats 字段（先换票）
-TOK=$(curl -s -X POST -u admin:密码 http://IP:8080/api/auth/token \
+TOK=$(curl -s -X POST -u admin:密码 https://news.herongcan.icu/api/auth/token \
       | python3 -c 'import sys,json;print(json.load(sys.stdin)["accessToken"])')
-curl -s -H "Authorization: Bearer $TOK" http://IP:8080/api/news | python3 -m json.tool | head -20
+curl -s -H "Authorization: Bearer $TOK" https://news.herongcan.icu/api/news | python3 -m json.tool | head -20
 
 # 或者宿主机装一个
 ssh root@IP 'apt-get install -y sqlite3 && docker run --rm -v cls-news_cls-data:/data \

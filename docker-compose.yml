@@ -5,21 +5,17 @@ services:
       # 本机默认走多阶段（从源码构建）；
       # 云服务器上 .env 会设成 deploy/cloud/Dockerfile.runtime（只跑 jar，不装 Maven）
       dockerfile: ${DOCKERFILE:-Dockerfile}
-    image: cls-news:0.1.0
+    image: cls-news:0.2.0
     container_name: cls-news
     restart: unless-stopped
 
-    # 直接对公网暴露，不做反向代理。
+    # 只绑回环，对外由 Nginx 兜（见 deploy/cloud/nginx/cls-news.conf）。
     #
-    # 绑定地址做成变量，一份文件两用：
-    #   本机调试：BIND_ADDR=127.0.0.1（默认，只能自己访问）
-    #   云服务器：BIND_ADDR=0.0.0.0  （公网可访问，此时 APP_AUTH 必须为 true）
+    # 2026-12-04 备案通过后改了默认值：以前云服务器用 BIND_ADDR=0.0.0.0 让同事
+    # 走 IP:8080 直连，现在 443 有了正式入口，8080 再开着就是绕过 Nginx 的后门 ——
+    # 既能跳过 TLS（Basic 密码明文），又能伪造 X-Forwarded-For 污染访客统计。
     #
-    # 域名 herongcan.icu 尚未完成 ICP 备案，所以同事先用 IP:8080 访问。
-    #
-    # 注意备案拦截是按 Host 头判定的，跟端口无关：请求里带未备案域名，
-    # 走 80 拦、走 8080 一样拦，返回运营商的「域名暂时无法访问」页面。
-    # 换端口绕不过去，唯一解法是备案（或用 IP 直连，IP 不在拦截范围）。
+    # 只有一种情况需要改回 0.0.0.0：Nginx 起不来、急着让人访问。用完记得改回来。
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${HOST_PORT:-8080}:8080"
 

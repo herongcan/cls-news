@@ -10,15 +10,18 @@
 #
 # 可覆盖的变量：
 #   REMOTE_DIR  远端目录，默认 /opt/cls-news
-#   HOST_PORT   宿主机端口，默认 8080
-#               用非标端口而不是 80：国内云上未备案域名不能用 80/443，
-#               但 IP 直连非标端口不受影响，省掉整个备案流程。
+#   HOST_PORT   宿主机端口，默认 8080（只绑回环，由 Nginx 反代，不再对外）
+#   BIND_ADDR   容器端口绑定地址，默认 127.0.0.1。
+#               应急时才改成 0.0.0.0（Nginx 挂了要临时用 IP:8080 救场），
+#               改完记得连同安全组一起恢复，否则等于留了个绕过 TLS 的后门。
 #   APP_PASSWORD 访问密码，默认 admin
 #   APP_USER     访问账号，默认 admin
 #   APP_READONLY 只读账号 user:pass,user:pass2（不给就沿用远端，不会被清空）
 #   APP_GUEST     游客账号 user:pass（能分析但每天有额度上限，看不到访客数据；
 #                不给就沿用远端，不会被清空）
 #   APP_GUEST_DAILY_CAP 游客账号每天能分析几条，默认 10；同样沿用远端
+#   DOMAIN      对外域名，默认 news.herongcan.icu
+#   DOMAIN_READY 1 = 域名已备案可对外（默认），0 = 只在 IP 上验证
 #
 set -euo pipefail
 
@@ -36,14 +39,13 @@ fi
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REMOTE_DIR="${REMOTE_DIR:-/opt/cls-news}"
 HOST_PORT="${HOST_PORT:-8080}"
-DOMAIN="${DOMAIN:-herongcan.icu}"
-# 域名是否已备案可用。默认 0，原因见下。
+DOMAIN="${DOMAIN:-news.herongcan.icu}"
+# 域名是否已备案可对外。2026-12-04 起默认 1。
 #
-# 备案拦截是按 HTTP Host 头判定的，不是按端口：只要请求里的域名没备案，
-# 80 拦、8080 也拦，返回的是运营商的「域名暂时无法访问」页面而不是应用页面。
-# 所以未备案期间不能把域名当成访问地址发给同事——他们打开是那个拦截页，
-# 会以为服务挂了。备案通过后设 DOMAIN_READY=1 重新部署即可切换。
-DOMAIN_READY="${DOMAIN_READY:-0}"
+# 历史：备案前默认 0，因为运营商按 Host 头拦截未备案域名，把域名发给同事只会看到
+# 拦截页，会以为服务挂了。现在备案号是粤ICP备2026197923号，解析直连本机，
+# 这个开关只在「证书没配好、想先只用 IP 验证」时手动设 0。
+DOMAIN_READY="${DOMAIN_READY:-1}"
 if [[ "$HOST_PORT" == "80" ]]; then PORT_SUFFIX=""; else PORT_SUFFIX=":$HOST_PORT"; fi
 cd "$PROJECT_DIR"
 
@@ -53,7 +55,7 @@ die() { printf '\033[31m[fatal]\033[0m %s\n' "$*" >&2; exit 1; }
 # ---------- 0. 本地构建 jar ----------
 # jar 在本地打，不交给 2核2G 的服务器去跑 Maven：
 # 那边内存不够会被 OOM killer 直接杀掉，日志里只有一句 Killed，很难查。
-JAR="target/cls-news-0.1.0.jar"
+JAR="target/cls-news-0.2.0.jar"
 if [[ -n "${CI:-}" ]]; then
   # GitHub Actions 里 jar 由流水线的「打包」步骤产出，这里不重复构建。
   # 顺带不设 JAVA_HOME —— 下面的默认值 /opt/homebrew/opt/openjdk 是 macOS 路径，
@@ -128,7 +130,7 @@ rsync -az --delete \
   --exclude '.idea' \
   --exclude '*.iml' \
   --include 'target/' \
-  --include 'target/cls-news-0.1.0.jar' \
+  --include 'target/cls-news-0.2.0.jar' \
   --exclude 'target/*' \
   --exclude 'data' \
   --exclude 'logs' \
@@ -190,10 +192,10 @@ if [[ -z "${APP_GUEST_DAILY_CAP:-}" ]]; then
 fi
 
 # 反向代理信任：**必须沿用远端值**。
-# 2026-11-16 起前台是 Cloudflare Tunnel，cloudflared 在 X-Forwarded-For 里写真实
-# 客户端 IP，靠 APP_TRUST_XFF=true 才取得到。这一行如果被重写成 false，访客会全部
-# 记成 127.0.0.1 —— 而且不报错，只是数字从此冻住，通常要过好几天才有人发现。
-# 所以和 APP_READONLY 一样：显式给了就用，没给就回读远端。
+# 前台现在是 Nginx（2026-12-04 备案后从 Cloudflare Tunnel 换过来），它在
+# X-Forwarded-For / X-Real-IP 里写真实客户端 IP，靠 APP_TRUST_XFF=true 才取得到。
+# 这一行如果被重写成 false，访客会全部记成 127.0.0.1 —— 而且不报错，只是数字从此
+# 冻住，通常要过好几天才有人发现。所以和 APP_READONLY 一样：显式给了就用，没给就回读远端。
 if [[ -z "${APP_TRUST_XFF:-}" ]]; then
   APP_TRUST_XFF="$(ssh "$HOST" "sed -n 's/^APP_TRUST_XFF=//p' $REMOTE_ENV 2>/dev/null | head -1" || true)"
   if [[ -n "$APP_TRUST_XFF" ]]; then
@@ -245,10 +247,10 @@ say "写入远端 .env"
   echo "APP_READONLY=${APP_READONLY:-}"
   echo "APP_GUEST=${APP_GUEST:-}"
   echo "APP_GUEST_DAILY_CAP=${APP_GUEST_DAILY_CAP:-10}"
-  # 默认 false：没有反向代理时信任 XFF 等于允许伪造 IP（见 ClientIp 的注释）。
-  # 挂了 Tunnel / Caddy / Nginx 就必须是 true，否则访客 IP 全是代理机地址。
-  echo "APP_TRUST_XFF=${APP_TRUST_XFF:-false}"
-  echo "BIND_ADDR=0.0.0.0"
+  # 前台有 Nginx 兜着，所以默认 true；8080 只绑回环，外部伪造不了 XFF。
+  # 唯一该改回 false 的场景：BIND_ADDR 临时放开到 0.0.0.0 救急。
+  echo "APP_TRUST_XFF=${APP_TRUST_XFF:-true}"
+  echo "BIND_ADDR=${BIND_ADDR:-127.0.0.1}"
   echo "HOST_PORT=$HOST_PORT"
   echo "MEM_LIMIT=$MEM_LIMIT"
   # 服务器只用运行镜像（见 deploy/cloud/Dockerfile.runtime 里的说明）
@@ -304,11 +306,11 @@ done
 PUBLIC_IP="${HOST#*@}"
 IP_URL="http://$PUBLIC_IP:$HOST_PORT"
 if [[ "$DOMAIN_READY" == "1" ]]; then
-  PRIMARY_URL="http://$DOMAIN$PORT_SUFFIX"
-  SECONDARY_LINE="  备用地址：$IP_URL（域名解析异常时可用）"
+  PRIMARY_URL="https://$DOMAIN"
+  SECONDARY_LINE="  本机探活：ssh 进去 curl -s localhost:$HOST_PORT/healthz（8080 已绑回环，公网只有 443）"
 else
   PRIMARY_URL="$IP_URL"
-  SECONDARY_LINE="  域名：$DOMAIN 尚未完成 ICP 备案，此刻访问会看到运营商拦截页，勿发给同事"
+  SECONDARY_LINE="  域名：$DOMAIN 未接入（DOMAIN_READY=0），此时只能走 IP，且 8080 需临时对公网开放"
 fi
 echo
 echo "════════════════════════════════════════════"
@@ -320,7 +322,7 @@ echo "  账号密码：$APP_USER_NAME / $APP_PW"
 echo
 echo "  直接发给同事的说明："
 echo "  ─────────────────────────────────────"
-echo "  财联社快讯（内部工具）"
+echo "  财经快讯分析助手（内部工具）"
 echo "  地址：$PRIMARY_URL"
 echo "  账号：$APP_USER_NAME"
 echo "  密码：$APP_PW"

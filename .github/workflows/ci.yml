@@ -124,7 +124,7 @@ jobs:
 
       - name: 校验是 Spring Boot fat jar
         run: |
-          JAR=target/cls-news-0.1.0.jar
+          JAR=target/cls-news-0.2.0.jar
           [ -f "$JAR" ] || { echo "::error::打包后找不到 $JAR"; exit 1; }
           ls -lh "$JAR"
           # 不是 fat jar 时服务器上会报 no main manifest attribute，
@@ -135,7 +135,7 @@ jobs:
       - name: 启动实例并断言鉴权行为
         run: |
           set -u
-          JAR=target/cls-news-0.1.0.jar
+          JAR=target/cls-news-0.2.0.jar
           DB="$RUNNER_TEMP/smoke.db"
           LOG="$RUNNER_TEMP/backend.log"
           BASE=http://127.0.0.1:18080
@@ -368,7 +368,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: cls-news-${{ github.sha }}-${{ github.run_attempt }}
-          path: target/cls-news-0.1.0.jar
+          path: target/cls-news-0.2.0.jar
           if-no-files-found: error
           retention-days: 30
 

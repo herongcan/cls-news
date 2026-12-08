@@ -116,7 +116,7 @@ jobs:
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
             -o "$archive/artifact.zip"
 
-          jar_name=cls-news-0.1.0.jar
+          jar_name=cls-news-0.2.0.jar
           entries=$(unzip -Z1 "$archive/artifact.zip")
           if [[ "$entries" != "$jar_name" ]]; then
             echo "::error::产物 ZIP 必须只包含 $jar_name"

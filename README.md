@@ -5,7 +5,8 @@
 一个 Spring Boot 进程 + 一个 SQLite 文件：采集、分析、问答、展示、访客统计全在一个 jar 里。  
 前端是 uni-app（Vue 3 + TS），一套代码出 H5 与微信小程序。H5 构建产物打进 jar 的 `static/`，小程序单独构建。
 
-线上入口 `https://news.herongcan.icu`（Cloudflare Tunnel），退路 `http://8.136.19.57:8080`。  
+线上入口 `https://news.herongcan.icu`（A 记录直连 ECS + Nginx + Let's Encrypt，粤ICP备2026197923号）。  
+8080 只绑回环、不再对外；`http://8.136.19.57:8080` 已经不通了，别再拿它当退路。
 库内存的是财联社全文，**只在内部分享，放公网必须开启鉴权**。
 
 | 想做什么            | 看哪里                                              |
@@ -31,7 +32,7 @@
 | 会话历史 | 问答面板右上「历史」，可回放此前提问与回答                               |
 | 访客统计 | 今日 / 累计人数、设备与小时分布（`rw` / `ro`）；IP / UA 明细仅 `rw`     |
 | 三档账号 | 可写 `rw` / 游客 `guest` / 只读 `ro`，权限矩阵见下               |
-| 双端   | H5 与微信小程序同源；小程序需已备案的 HTTPS 域名，当前只能开发者工具自测           |
+| 双端   | H5 与微信小程序同源；域名已备案（2026-12-04），小程序后台可填服务器域名，业务域名另需放校验文件 |
 
 ---
 
@@ -52,7 +53,7 @@ cd cls-news
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk
 ./mvnw -q package
-java -jar target/cls-news-0.1.0.jar
+java -jar target/cls-news-0.2.0.jar
 ```
 
 统一用 `./mvnw`（仓库自带 Maven Wrapper 3.9.9），本地与 CI 用同一个 Maven 版本。
@@ -174,15 +175,15 @@ npm run type-check
 
 ```bash
 # 本机不开鉴权
-APP_AUTH=false java -jar target/cls-news-0.1.0.jar
+APP_AUTH=false java -jar target/cls-news-0.2.0.jar
 
 # 主账号 + 朋友只读 + 游客
 APP_AUTH=true APP_USER=admin APP_PASSWORD='主密码' \
 APP_READONLY='friend:密码' APP_GUEST='guest:guest' APP_GUEST_DAILY_CAP=10 \
-java -jar target/cls-news-0.1.0.jar
+java -jar target/cls-news-0.2.0.jar
 
 # 验证登录流程（鉴权关闭时登录框不出现）
-APP_AUTH=true APP_USER=admin APP_PASSWORD=t3st java -jar target/cls-news-0.1.0.jar
+APP_AUTH=true APP_USER=admin APP_PASSWORD=t3st java -jar target/cls-news-0.2.0.jar
 curl -s -X POST -u 1:1 localhost:8080/api/auth/token    # 期望 401
 ```
 
@@ -305,9 +306,7 @@ GET /api/news?since=X&limit=N
 
 ### 发版
 
-推 `main` 即触发 `.github/workflows/deploy.yml`（也可在 Actions 里手动 Run workflow）：  
-runner 上 `./mvnw package` → rsync 上传 → 远端 `docker compose up -d --build` → 轮询 healthz。  
-`paths-ignore` 里的 `**.md`、`deploy/laptop/**`、`tools/eval/**` 不触发部署。
+从 `main` 的成功 CI 运行中复制 **Artifact ID**，在 **Actions → deploy → Run workflow** 选择 `main` 并输入该 ID。Runner 下载该 JAR 并通过 rsync 上传，服务器重建容器后检查 `/healthz`。回滚时输入旧版部署记录中的 ID。操作步骤见 [部署指南](DEPLOY.md#四发版与回滚)。
 
 ### 常用命令
 

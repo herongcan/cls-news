@@ -13,7 +13,7 @@
 
     <groupId>com.herc</groupId>
     <artifactId>cls-news</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
     <name>cls-news</name>
     <description>财联社电报采集与展示（本地自用版）</description>
 

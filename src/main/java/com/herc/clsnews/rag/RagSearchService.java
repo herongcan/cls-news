@@ -97,7 +97,10 @@ public class RagSearchService {
                 note = useKeyword ? "embedding 未配置，已退回关键词检索" : "embedding 未配置，向量检索不可用";
             } else {
                 try {
+                    long start = System.currentTimeMillis();
                     float[] qv = embedding.embedQuery(query);
+                    log.info("embedding rrt :" + (System.currentTimeMillis()-start) + "ms");
+
                     vectorHits = vectors.topK(qv, embedding.indexVersion(), fromTs, toTs, pool, cfg.getMinScore());
                 } catch (Exception e) {
                     degraded = useKeyword;

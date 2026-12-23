@@ -53,6 +53,25 @@ const chatOpen = ref(false)
 const highlightId = ref(0)
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
+// 开关常驻顶栏，不放在公仔上：隐藏后仍要有恢复入口，否则自锁
+const ASKBOT_KEY = 'cls.askbot'
+const askbotVisible = ref(true)
+try {
+  askbotVisible.value = uni.getStorageSync(ASKBOT_KEY) !== 'hide'
+} catch (e) {
+}
+
+function toggleAskbot(): void {
+  if (!auth.canChat) return
+  askbotVisible.value = !askbotVisible.value
+  // 入口藏了却留着对话窗，状态对不上
+  if (!askbotVisible.value) chatOpen.value = false
+  try {
+    uni.setStorageSync(ASKBOT_KEY, askbotVisible.value ? 'show' : 'hide')
+  } catch (e) {
+  }
+}
+
 const stats = computed(() => auth.stats)
 
 const srcShort = computed(() => (stats.value?.source || 'cls.cn').split(/\s+/)[0])
@@ -324,6 +343,14 @@ function openBeian(): void {
   // #endif
 }
 
+// 公安联网备案（2026-12-05 通过）。code 参数是公安备案号去掉「粤公网安备」和「号」，
+// 官方查询页靠它定位记录；少了这串只会打开空白查询页。
+function openGongan(): void {
+  // #ifdef H5
+  window.location.href = 'https://beian.mps.gov.cn/#/query/webSearch?code=44030002020833'
+  // #endif
+}
+
 const TOP_MIN = 84
 
 type Rect = { top: number; height: number; bottom: number }
@@ -450,6 +477,18 @@ function dismissNotice(): void {
             </view>
             <text class="btn" :title="'主题：' + theme.label" @tap="theme.cycle()">{{ theme.icon }}</text>
             <text class="btn" :class="{ rotating: refreshing }" title="立即刷新" @tap="manualRefresh">↻</text>
+            <!-- 助手显隐开关：常驻在这里，隐藏公仔后仍能点它恢复；游客不展示自由聊天 -->
+            <view
+              v-if="auth.canChat"
+              class="btn icbtn"
+              :class="{ on: askbotVisible }"
+              :title="askbotVisible ? '隐藏对话助手' : '显示对话助手'"
+              aria-role="button"
+              :aria-label="askbotVisible ? '隐藏对话助手' : '显示对话助手'"
+              @tap="toggleAskbot"
+            >
+              <view class="ic-bot" />
+            </view>
           </view>
         </view>
       </view>
@@ -552,18 +591,24 @@ function dismissNotice(): void {
         尾部 -1 是本站的「网站备案号」序号（粤ICP备2026197923号是主体备案号），
         阿里云备案详情里「关联网站备案号」写的就是带 -1 的那个，照抄。
         只在 H5 渲染 —— 小程序主体是平台侧的资质，页面上挂这个号没有意义。
-        公安联网备案通过后，在这里再加一行公安备案号（图标 + 编号 + beian.mps.gov.cn 链接）。
+        第二行是公安联网备案（2026-12-05 通过），图标用公安部提供的标识，
+        自存在 static 下，不热链 beian.mps.gov.cn —— 那边的资源带哈希，会变。
       -->
       <!-- #ifdef H5 -->
-      <view class="beian" @tap="openBeian">
-        <text class="beian-num">粤ICP备2026197923号-1</text>
+      <view class="beian">
+        <text class="beian-num" @tap="openBeian">粤ICP备2026197923号-1</text>
+        <text class="beian-sep">·</text>
+        <view class="beian-gongan" @tap="openGongan">
+          <image class="beian-icon" src="/static/beian-gongan.png" mode="aspectFit" />
+          <text class="beian-num">粤公网安备44030002020833号</text>
+        </view>
       </view>
       <!-- #endif -->
 
-      <!-- 问答入口：会动的小机器人，点开聊天窗口 -->
-      <AskBot :light="theme.resolved === 'light'" @open="chatOpen = true" />
+      <!-- 问答入口：会动的小机器人，点开聊天窗口。关掉时连组件一起不渲染，省掉常驻动画；游客不展示 -->
+      <AskBot v-if="auth.canChat && askbotVisible" :light="theme.resolved === 'light'" @open="chatOpen = true" />
 
-      <AgentChat :open="chatOpen" @close="chatOpen = false" @pick="jumpToNews" />
+      <AgentChat v-if="auth.canChat" :open="chatOpen" @close="chatOpen = false" @pick="jumpToNews" />
 
       <!--
         会话中途失效的浮层。
@@ -789,6 +834,41 @@ function dismissNotice(): void {
   color: var(--text);
   border-color: var(--line-2);
 }
+/* 机器人头：方脸 + 两根天线，和 .ic-glass 用同一套 1.3px 描边 */
+.ic-bot {
+  position: relative;
+  width: 11px;
+  height: 8px;
+  border: 1.3px solid currentColor;
+  border-radius: 2.5px;
+  box-sizing: border-box;
+}
+.ic-bot::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  width: 1.3px;
+  height: 2.5px;
+  margin-left: -0.65px;
+  border-radius: 1px;
+  background: currentColor;
+}
+.ic-bot::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2.4px;
+  width: 1.5px;
+  height: 1.5px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 4.5px 0 0 currentColor;
+}
+/* 关掉时降饱和，一眼能看出当前是隐藏态 */
+.icbtn:not(.on) .ic-bot {
+  opacity: 0.45;
+}
 
 .sbox-wrap {
   position: fixed;
@@ -1007,7 +1087,27 @@ function dismissNotice(): void {
    读起来像正文尾巴；小一号才读得懂是页脚。 */
 .beian {
   padding: 2px 20px 30px;
-  text-align: center;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+}
+/* 分隔符和两个备案号同字号，但更淡一档，避免读成「号码的一部分」 */
+.beian-sep {
+  font-size: 11px;
+  color: var(--dim);
+  opacity: 0.5;
+}
+.beian-gongan {
+  display: flex;
+  align-items: center;
+}
+/* 公安图标必须和文字基线对齐，否则 62×67 的原图会把行高顶开 */
+.beian-icon {
+  width: 13px;
+  height: 14px;
+  margin-right: 4px;
 }
 .beian-num {
   font-size: 11px;

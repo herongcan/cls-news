@@ -41,7 +41,9 @@ export const useAuth = defineStore('auth', {
   }),
 
   getters: {
-    canAnalyze: (s) => s.role !== 'ro',
+    // 小程序审核/网安整改期间，游客账号不开放分析；改回 role !== 'ro' 即恢复
+    canAnalyze: (s) => s.role !== 'ro' && s.role !== 'guest',
+    canChat: (s) => s.role !== 'guest',
     showVisits: (s) => s.role !== 'guest',
     isGuest: (s) => s.role === 'guest',
     badge: (s) => (s.role === 'guest' ? '游客' : s.role === 'ro' ? '只读' : '')

@@ -6,9 +6,9 @@
 # 「父目录被整体排除后，`!` 无法再把里面的文件救回来」。
 # 必须写成 `target/*` 排除子项，再用 `!` 单点放行那一个 jar。
 # deploy/cloud/Dockerfile.runtime 就是靠这个 jar 构建的，写错就报
-# "COPY target/cls-news-0.1.0.jar: not found"。
+# "COPY target/cls-news-0.2.0.jar: not found"。
 target/*
-!target/cls-news-0.1.0.jar
+!target/cls-news-0.2.0.jar
 data/
 run.log
 run.sh

@@ -311,10 +311,28 @@ GROUP BY index_version, typeof(vec), length(vec);
 | 角色 | 含义 | 读 | 写 |
 | --- | --- | --- | --- |
 | `rw` | 可写账号（站主） | 全部 | 全部 |
-| `guest` | 游客（密码写在登录页上） | 除 `/api/visits`、`/api/visits/logs` 外全部 | `POST /api/visit/ping`；`POST /api/news/{id}/analyze`（且 `force≠true`）；`POST /api/agent/research`、`/stream` |
+| `guest` | 游客（密码写在登录页上） | 除 `/api/visits`、`/api/visits/logs`、`/api/admin/**` 外全部（总开关关掉时再加 `/api/agent/**`） | `POST /api/visit/ping`；总开关开时：`POST /api/news/{id}/analyze`（且 `force≠true`）、`POST /api/agent/research`、`/stream` |
 | `ro` | 只读账号 | 除 `/api/visits/logs` 外全部 | 只有 `POST /api/visit/ping` |
 
 容易搞错的几处：`guest` 能点单条分析但**不能** `force=true` 重算（重算绕过缓存，等于凭空多花钱）；`guest` 能问答但**不能**打 `POST /api/agent/provider/probe`（探针会真的请求一次上游并按次计费）；`ro` 能读 `/api/agent/threads`（纯读、0 token）但发起问答会 `403`；`/api/rag/search` 对全部角色开放，闸门是 `SearchThrottle` 而不是角色，仍是 `rw` 专属的只有 `/api/rag/index` 与 `/api/rag/state`。
+
+### 游客 AI 总开关（运行期可调）
+
+`setting` 表里存 `guest.ai.enabled`；表里没有这条记录时回落到 `app.security.guest-ai-enabled`（默认 `true`）。`rw` 通过 admin 接口改，**立即生效且重启不丢**：
+
+```bash
+TOK=$(curl -s -X POST -u admin:<密码> https://news.herongcan.icu/api/auth/token \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["accessToken"])')
+
+curl -s -H "Authorization: Bearer $TOK" https://news.herongcan.icu/api/admin/settings
+# {"guestAiEnabled":true}
+
+curl -s -X PUT -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
+  -d '{"guestAiEnabled":false}' https://news.herongcan.icu/api/admin/settings
+# {"guestAiEnabled":false}
+```
+
+关掉后两层同时生效：`BasicAuthFilter` 对 `guest` 的 `/api/agent/**`（含 GET）与 `POST /api/news/{id}/analyze` 一律 `403`；`/api/status` 下发 `guestAiEnabled=false`，前端把分析按钮与问答入口一起隐藏。已打开的页面要刷新才会消失（`/api/status` 只在启动/登录时取一次），但后端已经拦住。已签发的游客令牌不用作废，下一个请求就按新开关判。`/api/admin/**` 只有 `rw` 能访问，`guest` / `ro` 连 GET 都是 `403`。
 
 **会话归属在 SQL 里收窄**，不靠「前端只显示自己的」：`/api/agent/threads` 与 `/{id}` 都按 `trigger_by = 当前账号` 过滤，别人的 id 一律 `404 NO_THREAD` —— 不区分「存在但不属于你」，那种区分等于替对方确认了这个 id 是真的。`thread_id` 形如 `t_20261130T150509_c58`（时间戳 + 4 位 hex），同秒内可枚举。
 

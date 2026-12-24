@@ -1,6 +1,7 @@
 package com.herc.clsnews.web;
 
 import com.herc.clsnews.config.AppProps;
+import com.herc.clsnews.store.SettingsStore;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -48,6 +49,10 @@ public class BasicAuthFilter extends OncePerRequestFilter {
     private static final Set<String> GUEST_POST = Set.of(
             "/api/visit/ping", "/api/agent/research", "/api/agent/research/stream");
 
+    private static final String ADMIN_PREFIX = "/api/admin/";
+
+    private static final String AGENT_PREFIX = "/api/agent/";
+
     private static final List<String> ASSET_PREFIXES = List.of("/assets/", "/static/");
 
     private static final Set<String> BROWSER_PROBES = Set.of(
@@ -56,9 +61,11 @@ public class BasicAuthFilter extends OncePerRequestFilter {
 
     private final TokenStore tokens;
     private final Set<String> permitPaths;
+    private final SettingsStore settings;
 
-    public BasicAuthFilter(AppProps props, TokenStore tokens) {
+    public BasicAuthFilter(AppProps props, TokenStore tokens, SettingsStore settings) {
         this.tokens = tokens;
+        this.settings = settings;
         this.permitPaths = Set.of(props.getSecurity().getPermitPaths() == null
                 ? new String[]{"/healthz"} : props.getSecurity().getPermitPaths());
         log.info("放行路径 {}，换发凭证端点 {}", permitPaths, AUTH_ENDPOINTS);
@@ -90,7 +97,7 @@ public class BasicAuthFilter extends OncePerRequestFilter {
             TokenStore.Principal p = tokens.resolveAccess(header.substring(7).trim());
             if (p != null) {
                 if (!allowed(req, uri, p.role())) {
-                    deny(resp, p.role());
+                    deny(resp, p.role(), guestAiBlocked(uri));
                     return;
                 }
                 req.setAttribute(ROLE_ATTR, p.role());
@@ -158,8 +165,18 @@ public class BasicAuthFilter extends OncePerRequestFilter {
         return allowedForReadOnly(req, uri);
     }
 
+    // 游客 AI 总闸（admin 接口可关）：分析 + 自由问答的所有路径，含 GET 的历史会话与供应商信息
+    private boolean guestAiBlocked(String uri) {
+        if (settings.guestAiEnabled()) {
+            return false;
+        }
+        return (uri.equals("/api/agent") || uri.startsWith(AGENT_PREFIX))
+                || ANALYZE_PATH.matcher(uri).matches();
+    }
+
     private boolean allowedForGuest(HttpServletRequest req, String uri) {
-        if (RAG_OPS.contains(uri) || GUEST_DENY.contains(uri)) return false;
+        if (RAG_OPS.contains(uri) || GUEST_DENY.contains(uri) || uri.startsWith(ADMIN_PREFIX)) return false;
+        if (guestAiBlocked(uri)) return false;
         String m = req.getMethod();
         if ("GET".equals(m) || "HEAD".equals(m) || "OPTIONS".equals(m)) return true;
         if (!"POST".equals(m)) return false;
@@ -171,18 +188,23 @@ public class BasicAuthFilter extends OncePerRequestFilter {
     }
 
     private boolean allowedForReadOnly(HttpServletRequest req, String uri) {
-        if (RAG_OPS.contains(uri) || READ_ONLY_DENY.contains(uri)) return false;
+        if (RAG_OPS.contains(uri) || READ_ONLY_DENY.contains(uri) || uri.startsWith(ADMIN_PREFIX)) return false;
         String m = req.getMethod();
         if ("GET".equals(m) || "HEAD".equals(m) || "OPTIONS".equals(m)) return true;
         return "POST".equals(m) && READ_ONLY_POST.contains(uri);
     }
 
-    private void deny(HttpServletResponse resp, String role) throws IOException {
+    private void deny(HttpServletResponse resp, String role, boolean guestAiOff) throws IOException {
         resp.setStatus(HttpServletResponse.SC_FORBIDDEN);
         resp.setContentType("text/plain;charset=UTF-8");
-        String msg = ROLE_GUEST.equals(role)
-                ? "游客账号只能看新闻、点「分析」和提问，访客数据与运维操作不可用"
-                : "该账号为只读账号，不能执行这个操作";
+        String msg;
+        if (ROLE_GUEST.equals(role)) {
+            msg = guestAiOff
+                    ? "游客账号暂未开放分析与问答，仅可浏览新闻"
+                    : "游客账号只能看新闻、点「分析」和提问，访客数据与运维操作不可用";
+        } else {
+            msg = "该账号为只读账号，不能执行这个操作";
+        }
         resp.getWriter().write(msg);
     }
 

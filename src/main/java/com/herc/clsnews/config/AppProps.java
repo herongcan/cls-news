@@ -77,6 +77,8 @@ public class AppProps {
         private String readOnly = "";
         private String guest = "";
         private int guestDailyCap = 10;
+        // 游客能否用分析与自由问答的初始默认值；admin 改过以后以 setting 表为准
+        private boolean guestAiEnabled = true;
         private boolean trustForwardedHeaders = false;
 
         private java.time.Duration tokenAccessTtl = java.time.Duration.ofMinutes(30);

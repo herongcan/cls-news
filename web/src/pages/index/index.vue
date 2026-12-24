@@ -193,6 +193,7 @@ function doLogout(): void {
   items.value = []
   kwInput.value = ''
   searchOpen.value = false
+  chatOpen.value = false
 }
 
 async function submitRelogin(): Promise<void> {
@@ -219,6 +220,7 @@ function quitToGate(): void {
   items.value = []
   kwInput.value = ''
   searchOpen.value = false
+  chatOpen.value = false
 }
 
 function onKwInput(): void {
@@ -561,9 +563,9 @@ function dismissNotice(): void {
       <!-- #endif -->
 
       <!-- 问答入口：会动的小机器人，点开聊天窗口 -->
-      <AskBot :light="theme.resolved === 'light'" @open="chatOpen = true" />
+      <AskBot v-if="auth.canChat" :light="theme.resolved === 'light'" @open="chatOpen = true" />
 
-      <AgentChat :open="chatOpen" @close="chatOpen = false" @pick="jumpToNews" />
+      <AgentChat v-if="auth.canChat" :open="chatOpen" @close="chatOpen = false" @pick="jumpToNews" />
 
       <!--
         会话中途失效的浮层。

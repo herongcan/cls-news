@@ -25,6 +25,7 @@ interface AuthState {
   noAuth: boolean
   role: Role
   stats: Stats | null
+  guestAiEnabled: boolean
   needLogin: boolean
   lastUser: string
 }
@@ -36,12 +37,14 @@ export const useAuth = defineStore('auth', {
     noAuth: false,
     role: 'rw',
     stats: null,
+    guestAiEnabled: true,
     needLogin: false,
     lastUser: readLastUser()
   }),
 
   getters: {
-    canAnalyze: (s) => s.role !== 'ro',
+    canAnalyze: (s) => s.role !== 'ro' && (s.role !== 'guest' || s.guestAiEnabled),
+    canChat: (s) => s.role !== 'ro' && (s.role !== 'guest' || s.guestAiEnabled),
     showVisits: (s) => s.role !== 'guest',
     isGuest: (s) => s.role === 'guest',
     badge: (s) => (s.role === 'guest' ? '游客' : s.role === 'ro' ? '只读' : '')
@@ -97,6 +100,7 @@ export const useAuth = defineStore('auth', {
       const st = await fetchStatus(waitLogin)
       this.role = st.role
       this.stats = st
+      this.guestAiEnabled = st.guestAiEnabled !== false
       this.logged = true
       // 能拿到数据但本地没有任何令牌 = 服务端没开鉴权
       this.noAuth = !readTokens()

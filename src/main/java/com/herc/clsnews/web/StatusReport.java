@@ -5,6 +5,7 @@ import com.herc.clsnews.config.AppProps;
 import com.herc.clsnews.job.IngestJob;
 import com.herc.clsnews.source.Sources;
 import com.herc.clsnews.store.NewsStore;
+import com.herc.clsnews.store.SettingsStore;
 import com.herc.clsnews.store.VisitStore;
 import org.springframework.stereotype.Component;
 
@@ -36,9 +37,10 @@ public class StatusReport {
     private final AnalysisService analysis;
     private final AppProps props;
     private final Clock clock;
+    private final SettingsStore settings;
 
     public StatusReport(NewsStore store, VisitStore visits, IngestJob ingest, Sources sources,
-                        AnalysisService analysis, AppProps props, Clock clock) {
+                        AnalysisService analysis, AppProps props, Clock clock, SettingsStore settings) {
         this.store = store;
         this.visits = visits;
         this.ingest = ingest;
@@ -46,6 +48,7 @@ public class StatusReport {
         this.analysis = analysis;
         this.props = props;
         this.clock = clock;
+        this.settings = settings;
     }
 
     /**
@@ -73,6 +76,8 @@ public class StatusReport {
         s.put("lastError", ingest.getLastError());
         s.put("runs", ingest.getTotalRuns());
         s.put("fulltext", props.getDisplay().isFulltext());
+        // 游客总闸：false 时前端的分析与问答入口要一起隐藏
+        s.put("guestAiEnabled", settings.guestAiEnabled());
         s.put("analysisEnabled", analysis.enabled());
         // auto=false 是现在的默认：分析由用户点击触发，pending 表示「等你点」，不是「在排队」
         s.put("analysisAuto", props.getAnalysis().isAuto());

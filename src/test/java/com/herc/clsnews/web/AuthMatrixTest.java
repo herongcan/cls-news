@@ -1,7 +1,9 @@
 package com.herc.clsnews.web;
 
 import com.herc.clsnews.config.AppProps;
+import com.herc.clsnews.store.SettingsStore;
 import com.herc.clsnews.support.TestDb;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,6 +25,7 @@ class AuthMatrixTest {
 
     private BasicAuthFilter filter;
     private TokenStore tokens;
+    private SettingsStore settings;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -33,8 +36,10 @@ class AuthMatrixTest {
         props.getSecurity().setGuest("guest:guest");
         props.getSecurity().setReadOnly("ro:ro123");
 
-        tokens = new TokenStore(TestDb.create(dir), props);
-        filter = new BasicAuthFilter(props, tokens);
+        JdbcTemplate jdbc = TestDb.create(dir);
+        tokens = new TokenStore(jdbc, props);
+        settings = new SettingsStore(jdbc, props);
+        filter = new BasicAuthFilter(props, tokens, settings);
     }
 
     private record Result(boolean passed, int status, String challenge, String body) {
@@ -187,6 +192,48 @@ class AuthMatrixTest {
         assertThat(callWithToken("POST", "/api/news/1", guest, null).denied(403))
                 .as("非 analyze 的写路径一个都不给").isTrue();
         assertThat(callWithToken("POST", "/api/analysis/retry-failed", guest, null).denied(403)).isTrue();
+    }
+
+    @Test
+    @DisplayName("游客 AI 总开关关闭：分析、问答、会话全 403，看新闻/状态/访客上报仍通")
+    void guestAiOffBlocksOnlyAi() throws Exception {
+        settings.setGuestAiEnabled(false);
+        String guest = tokenOf("guest", "guest");
+
+        assertThat(callWithToken("POST", "/api/news/1/analyze", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("POST", "/api/agent/research", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("POST", "/api/agent/research/stream", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("GET", "/api/agent/threads", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("GET", "/api/agent/provider", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("GET", "/api/agent/usage", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("POST", "/api/agent/research", guest, null).body())
+                .as("文案要说明是开关没开，不是角色权限问题").contains("暂未开放");
+
+        assertThat(callWithToken("GET", "/api/news", guest, null).passed()).isTrue();
+        assertThat(callWithToken("GET", "/api/status", guest, null).passed()).isTrue();
+        assertThat(callWithToken("POST", "/api/visit/ping", guest, null).passed()).isTrue();
+
+        String rw = tokenOf("admin", "rw");
+        assertThat(callWithToken("POST", "/api/news/1/analyze", rw, null).passed()).isTrue();
+        assertThat(callWithToken("POST", "/api/agent/research", rw, null).passed()).isTrue();
+        String ro = tokenOf("ro", "ro");
+        assertThat(callWithToken("GET", "/api/agent/threads", ro, null).passed()).isTrue();
+        assertThat(callWithToken("GET", "/api/news", ro, null).passed()).isTrue();
+    }
+
+    @Test
+    @DisplayName("admin 设置接口只有 rw 能碰，游客和只读连读都不给")
+    void adminSettingsOnlyRw() throws Exception {
+        String guest = tokenOf("guest", "guest");
+        String ro = tokenOf("ro", "ro");
+        String rw = tokenOf("admin", "rw");
+
+        assertThat(callWithToken("GET", "/api/admin/settings", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("PUT", "/api/admin/settings", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("GET", "/api/admin/settings", ro, null).denied(403)).isTrue();
+        assertThat(callWithToken("PUT", "/api/admin/settings", ro, null).denied(403)).isTrue();
+        assertThat(callWithToken("GET", "/api/admin/settings", rw, null).passed()).isTrue();
+        assertThat(callWithToken("PUT", "/api/admin/settings", rw, null).passed()).isTrue();
     }
 
     // ---------- ro ----------

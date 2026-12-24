@@ -55,6 +55,8 @@ export interface Stats {
   lastError?: string
   runs?: number
   fulltext?: boolean
+  // 游客 AI 总开关：false 时游客的分析与自由问答入口都要藏掉
+  guestAiEnabled?: boolean
   analysisEnabled?: boolean
   analysisAuto?: boolean
   analysisProvider?: string

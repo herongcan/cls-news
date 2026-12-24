@@ -14,6 +14,7 @@ import com.herc.clsnews.source.NewsSource;
 import com.herc.clsnews.source.Sources;
 import com.herc.clsnews.store.AccessLogStore;
 import com.herc.clsnews.store.NewsStore;
+import com.herc.clsnews.store.SettingsStore;
 import com.herc.clsnews.store.VisitStore;
 import com.herc.clsnews.web.AnalysisController;
 import com.herc.clsnews.web.NewsFeedController;
@@ -60,7 +61,8 @@ public final class ApiHarness {
         VisitStore visits = new VisitStore(jdbc, clock);
         AccessLogStore access = new AccessLogStore(jdbc, clock);
         StatusReport report = new StatusReport(store, visits, ingest,
-                new Sources(List.of(source), props), analysis, props, clock);
+                new Sources(List.of(source), props), analysis, props, clock,
+                new SettingsStore(jdbc, props));
 
         // 按职责拆开的四个控制器：信息流 / 分析动作 / 状态快照 / 访客
         this.mvc = MockMvcBuilders.standaloneSetup(

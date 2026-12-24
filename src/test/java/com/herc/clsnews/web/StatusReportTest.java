@@ -8,6 +8,7 @@ import com.herc.clsnews.model.News;
 import com.herc.clsnews.source.NewsSource;
 import com.herc.clsnews.source.Sources;
 import com.herc.clsnews.store.NewsStore;
+import com.herc.clsnews.store.SettingsStore;
 import com.herc.clsnews.store.VisitStore;
 import com.herc.clsnews.support.TestAnalysis;
 import com.herc.clsnews.support.TestClock;
@@ -39,6 +40,7 @@ class StatusReportTest {
 
     private AppProps props;
     private StatusReport report;
+    private SettingsStore settings;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -54,10 +56,11 @@ class StatusReportTest {
         when(source.id()).thenReturn("mock");
         when(source.label()).thenReturn("mock (假数据)");
 
+        settings = new SettingsStore(jdbc, props);
         report = new StatusReport(store, new VisitStore(jdbc, TestClock.cst()), ingest,
                 new Sources(List.of(source), props),
                 TestAnalysis.service(store, new StubAnalyzer(), props, TestClock.cst()),
-                props, TestClock.cst());
+                props, TestClock.cst(), settings);
     }
 
     @Test
@@ -77,6 +80,17 @@ class StatusReportTest {
         assertThat(report.forRole(BasicAuthFilter.ROLE_GUEST).get("analysisCap")).isEqualTo(7);
         assertThat(report.forRole(BasicAuthFilter.ROLE_RW).get("analysisCap"))
                 .isEqualTo(props.getAnalysis().getDailyCap());
+    }
+
+    @Test
+    @DisplayName("游客 AI 总开关随库下发：admin 关掉后下一次拼装立刻变 false")
+    void guestAiFlagFollowsSetting() {
+        assertThat(report.forRole(BasicAuthFilter.ROLE_GUEST).get("guestAiEnabled")).isEqualTo(true);
+
+        settings.setGuestAiEnabled(false);
+
+        assertThat(report.forRole(BasicAuthFilter.ROLE_GUEST).get("guestAiEnabled")).isEqualTo(false);
+        assertThat(report.forRole(BasicAuthFilter.ROLE_RW).get("guestAiEnabled")).isEqualTo(false);
     }
 
     @Test

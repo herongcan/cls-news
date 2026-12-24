@@ -191,6 +191,9 @@ app:
     # 密码公开写在登录页上，止损线就是 guest-daily-cap（0 = 关闭）。
     guest: ${APP_GUEST:guest:guest}
     guest-daily-cap: ${APP_GUEST_DAILY_CAP:10}
+    # 游客能否用分析 / 自由问答的初始默认值。上线后由 admin 调 PUT /api/admin/settings 改，
+    # 改过以后以库里的值为准，这里只在 setting 表还没有那条记录时生效
+    guest-ai-enabled: ${APP_GUEST_AI_ENABLED:true}
     permit-paths:
       - /healthz
     # 是否信任 X-Forwarded-For / X-Real-IP。

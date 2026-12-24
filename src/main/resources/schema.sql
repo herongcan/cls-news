@@ -191,3 +191,10 @@ CREATE INDEX IF NOT EXISTS idx_emb_version  ON news_embedding (index_version, ne
 -- 注意 idx_news_emb_ver 故意不写在这里：老库的 news 表还没有 embedding_version 列，
 -- 脚本执行到 CREATE INDEX 会因「列不存在」直接失败，而这个脚本是每次启动都跑的。
 -- 该索引在 NewsStore.ensureEmbeddingColumn() 补完列之后创建。
+
+-- 运行期可调的设置项（key-value）。admin 通过接口改，立即生效、重启不丢；
+-- 表里没有该 key 时回落到 application.yml 的默认值。
+CREATE TABLE IF NOT EXISTS setting (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);

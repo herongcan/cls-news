@@ -1,4 +1,5 @@
-import { request } from './http'
+import { ApiError, request } from './http'
+import { streamPost } from './sse'
 import type {
   AnalyzeResponse,
   NewsItem,
@@ -47,4 +48,25 @@ export function analyzeNews(id: number): Promise<AnalyzeResponse> {
     method: 'POST',
     timeout: 120000
   })
+}
+
+export interface AnalyzeStreamHooks {
+  onDelta?: (chunk: string) => void
+  onDone?: (res: AnalyzeResponse) => void
+  onError?: (e: ApiError) => void
+  onClose?: () => void
+}
+
+// 与 analyzeNews 同语义，多一路模型增量：onDelta 边生成边回调，onDone 给完整条目
+export function analyzeNewsStream(id: number, hooks: AnalyzeStreamHooks): () => void {
+  return streamPost(
+    '/api/news/' + id + '/analyze/stream',
+    {},
+    {
+      onDelta: hooks.onDelta,
+      onDone: (d) => hooks.onDone?.(d as AnalyzeResponse),
+      onError: hooks.onError,
+      onClose: hooks.onClose
+    }
+  )
 }

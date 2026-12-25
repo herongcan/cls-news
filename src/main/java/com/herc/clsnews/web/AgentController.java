@@ -92,36 +92,36 @@ public class AgentController {
         emitter.onCompletion(() -> closed.set(true));
 
         ScheduledFuture<?> beat = streams.ping(
-                () -> push(emitter, closed, SseEmitter.event().comment("ping")));
+                () -> AgentStreams.push(emitter, closed, SseEmitter.event().comment("ping")));
 
         Runnable task = () -> {
             try {
-                push(emitter, closed, SseEmitter.event().name("open")
+                AgentStreams.push(emitter, closed, SseEmitter.event().name("open")
                         .data(Map.of("at", System.currentTimeMillis()), MediaType.APPLICATION_JSON));
                 Proc.Sink sink = new Proc.Sink() {
                     @Override
                     public void step(Step s) {
-                        push(emitter, closed, SseEmitter.event().name("step")
+                        AgentStreams.push(emitter, closed, SseEmitter.event().name("step")
                                 .data(s, MediaType.APPLICATION_JSON));
                     }
 
                     @Override
                     public void delta(String chunk) {
-                        push(emitter, closed, SseEmitter.event().name("delta")
+                        AgentStreams.push(emitter, closed, SseEmitter.event().name("delta")
                                 .data(chunkPayload(chunk), MediaType.APPLICATION_JSON));
                     }
                 };
                 AgentResearchService.Result r = research.ask(question, threadId, actor, cap, sink);
-                push(emitter, closed, SseEmitter.event().name("done")
+                AgentStreams.push(emitter, closed, SseEmitter.event().name("done")
                         .data(viewResearch(r), MediaType.APPLICATION_JSON));
             } catch (ApiException e) {
                 log.info("自由提问流式中止 code={}：{}", e.code(), e.getMessage());
-                push(emitter, closed, SseEmitter.event().name("error").data(
+                AgentStreams.push(emitter, closed, SseEmitter.event().name("error").data(
                         Map.of("code", e.code(), "error", String.valueOf(e.getMessage())),
                         MediaType.APPLICATION_JSON));
             } catch (Exception e) {
                 log.error("自由提问流式异常", e);
-                push(emitter, closed, SseEmitter.event().name("error").data(
+                AgentStreams.push(emitter, closed, SseEmitter.event().name("error").data(
                         Map.of("code", "INTERNAL", "error", String.valueOf(e.getMessage())),
                         MediaType.APPLICATION_JSON));
             } finally {
@@ -145,22 +145,6 @@ public class AgentController {
 
     private static Map<String, Object> chunkPayload(String chunk) {
         return Map.of("t", chunk == null ? "" : chunk);
-    }
-
-    private static void push(SseEmitter emitter, AtomicBoolean closed, SseEmitter.SseEventBuilder ev) {
-        if (closed.get()) {
-            return;
-        }
-        try {
-            emitter.send(ev);
-        } catch (Exception e) {
-            closed.set(true);
-            try {
-                emitter.complete();
-            } catch (Exception ignored) {
-                // 同上
-            }
-        }
     }
 
     private static Map<String, Object> viewResearch(AgentResearchService.Result r) {

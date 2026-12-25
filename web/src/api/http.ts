@@ -146,6 +146,14 @@ function tryRefresh(): Promise<RefreshResult> {
   return p
 }
 
+// 流式请求绕过 request() 的自动续期：开流前先补一次，避免拿着将要过期的令牌被 401 挡在门外
+export async function ensureAccessFresh(): Promise<void> {
+  const t = readTokens()
+  if (t && t.accessExpiresAt - Date.now() < 30_000) {
+    await tryRefresh()
+  }
+}
+
 const LOGIN_WAIT_MS = 120_000
 
 type SessionLostHandler = () => void

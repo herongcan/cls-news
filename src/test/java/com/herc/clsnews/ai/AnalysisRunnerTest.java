@@ -76,6 +76,21 @@ class AnalysisRunnerTest {
         assertThat(store.countCallsSince(0, AnalysisRunner.AUTO_ACTOR)).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("流式执行：增量透传给回调，落库与记账和非流式一致")
+    void streamingRunPassesDeltasAndSaves() throws Exception {
+        News claimed = store.claimOne(newsId).orElseThrow();
+        java.util.List<String> deltas = new java.util.ArrayList<>();
+
+        runner(new StreamOkAnalyzer()).run(claimed, "guest", deltas::add);
+
+        assertThat(deltas).containsExactly("{\"sentiment\":", "bullish}");
+        News after = store.findById(newsId).orElseThrow();
+        assertThat(after.analysisStatus()).isEqualTo("done");
+        assertThat(after.analysisJson()).contains("\"sentiment\":\"bullish\"");
+        assertThat(store.countCallsSince(0, "guest")).isEqualTo(1);
+    }
+
     private static final class OkAnalyzer implements Analyzer {
         @Override
         public String id() {
@@ -91,6 +106,30 @@ class AnalysisRunnerTest {
         public AnalysisResult analyze(News news) {
             return new AnalysisResult("bullish", 0.8, "摘要", "推论",
                     List.of("算力"), List.of(), "test-model");
+        }
+    }
+
+    private static final class StreamOkAnalyzer implements Analyzer {
+        @Override
+        public String id() {
+            return "stream-ok";
+        }
+
+        @Override
+        public String modelName() {
+            return "test-model";
+        }
+
+        @Override
+        public AnalysisResult analyze(News news) {
+            throw new UnsupportedOperationException("带回调的执行不该回落到非流式");
+        }
+
+        @Override
+        public AnalysisResult analyze(News news, java.util.function.Consumer<String> onDelta) {
+            onDelta.accept("{\"sentiment\":");
+            onDelta.accept("bullish}");
+            return new AnalysisResult("bullish", 0.8, "摘要", "", List.of(), List.of(), "test-model");
         }
     }
 

@@ -162,6 +162,7 @@ class AuthMatrixTest {
         assertThat(callWithToken("GET", "/api/visits/logs", rw, null).passed())
                 .as("明细含每个人的 IP/UA，主账号要能排查").isTrue();
         assertThat(callWithToken("POST", "/api/news/1/analyze", rw, "true").passed()).isTrue();
+        assertThat(callWithToken("POST", "/api/news/1/analyze/stream", rw, null).passed()).isTrue();
         assertThat(callWithToken("POST", "/api/analysis/retry-failed", rw, null).passed()).isTrue();
     }
 
@@ -175,6 +176,8 @@ class AuthMatrixTest {
         assertThat(callWithToken("GET", "/api/status", guest, null).passed()).isTrue();
         assertThat(callWithToken("POST", "/api/news/1/analyze", guest, null).passed())
                 .as("演示的核心就是看模型怎么说").isTrue();
+        assertThat(callWithToken("POST", "/api/news/1/analyze/stream", guest, null).passed())
+                .as("流式分析是同一个动作的另一种返回").isTrue();
         assertThat(callWithToken("POST", "/api/visit/ping", guest, null).passed())
                 .as("访客上报没有副作用，禁掉的话游客访问不计入统计").isTrue();
 
@@ -189,6 +192,8 @@ class AuthMatrixTest {
                 .as("探针会真的打一次上游，按次计费，只给运维").isTrue();
         assertThat(callWithToken("POST", "/api/news/1/analyze", guest, "true").denied(403))
                 .as("force 会无视新鲜度保护再花一次钱，只给运维").isTrue();
+        assertThat(callWithToken("POST", "/api/news/1/analyze/stream", guest, "true").denied(403))
+                .as("流式入口的 force 同样会绕过缓存再花一次钱").isTrue();
         assertThat(callWithToken("POST", "/api/news/1", guest, null).denied(403))
                 .as("非 analyze 的写路径一个都不给").isTrue();
         assertThat(callWithToken("POST", "/api/analysis/retry-failed", guest, null).denied(403)).isTrue();
@@ -201,6 +206,7 @@ class AuthMatrixTest {
         String guest = tokenOf("guest", "guest");
 
         assertThat(callWithToken("POST", "/api/news/1/analyze", guest, null).denied(403)).isTrue();
+        assertThat(callWithToken("POST", "/api/news/1/analyze/stream", guest, null).denied(403)).isTrue();
         assertThat(callWithToken("POST", "/api/agent/research", guest, null).denied(403)).isTrue();
         assertThat(callWithToken("POST", "/api/agent/research/stream", guest, null).denied(403)).isTrue();
         assertThat(callWithToken("GET", "/api/agent/threads", guest, null).denied(403)).isTrue();
@@ -252,6 +258,8 @@ class AuthMatrixTest {
                 .as("明细里有别人的 IP 和 UA").isTrue();
         assertThat(callWithToken("POST", "/api/news/1/analyze", ro, null).denied(403))
                 .as("只读账号点分析就是烧钱").isTrue();
+        assertThat(callWithToken("POST", "/api/news/1/analyze/stream", ro, null).denied(403))
+                .as("只读账号同样不能开流式分析").isTrue();
         assertThat(callWithToken("GET", "/api/agent/threads", ro, null).passed())
                 .as("历史会话是纯读、0 token，只读账号没有理由看不到").isTrue();
         assertThat(callWithToken("POST", "/api/agent/research", ro, null).denied(403))

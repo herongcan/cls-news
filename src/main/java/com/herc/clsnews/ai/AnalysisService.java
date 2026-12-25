@@ -7,6 +7,8 @@ import com.herc.clsnews.model.News;
 import com.herc.clsnews.store.NewsStore;
 import org.springframework.stereotype.Service;
 
+import java.util.function.Consumer;
+
 /**
  * 手动分析链路：一个人点了「分析」之后发生的事。
  *
@@ -95,6 +97,22 @@ public class AnalysisService {
      * @throws ApiException 503 功能未开/模型未就绪、404 不存在、400 导流内容、429 超额度、409 并发、502 模型失败
      */
     public Outcome analyzeNews(long id, boolean force, String actor, Integer actorCap) {
+        Outcome prepared = prepareAnalyze(id, force, actor, actorCap);
+        if (prepared.cached()) {
+            return prepared;
+        }
+        return new Outcome(finishAnalyze(prepared.item(), actor, null), false);
+    }
+
+    /**
+     * 开流前同步做完的前置：开关、就绪、找到条目、缓存、导流、配额、认领。
+     *
+     * <p>流式接口必须把这些拒绝留在开流之前（此时还能回普通 JSON 错误）；
+     * 返回 cached=true 表示 90 秒内已有结论，不必再调用模型；否则 item 是已认领的行。
+     *
+     * @throws ApiException 与 {@link #analyzeNews} 相同
+     */
+    public Outcome prepareAnalyze(long id, boolean force, String actor, Integer actorCap) {
         requireOpen();
         News before = store.findById(id)
                 .orElseThrow(() -> new ApiException(404, "NOT_FOUND", "id 不存在：" + id));
@@ -105,8 +123,28 @@ public class AnalysisService {
 
         rejectPromo(before);
         quota.require(actor, actorCap);
-        News claimed = claimOrBusy(id);
-        return new Outcome(execute(claimed, actor), false);
+        return new Outcome(claimOrBusy(id), false);
+    }
+
+    /** 执行已认领的一条并把任何失败收敛成一句人话；原始信息留在执行器那行 WARN 里（按 id 能查）。 */
+    public News finishAnalyze(News claimed, String actor, Consumer<String> onDelta) {
+        try {
+            if (onDelta == null) {
+                runner.run(claimed, actor);
+            } else {
+                runner.run(claimed, actor, onDelta);
+            }
+            return store.findById(claimed.id()).orElse(claimed);
+        } catch (Exception e) {
+            // 原来把 e.getMessage() 原样回给前端，页面上就会出现 "Read timed out"、
+            // 上游 401 的 JSON 片段这类东西 —— 用户读不懂，也没法据此做任何事。
+            throw new ApiException(502, "MODEL_ERROR", "模型返回异常，稍后再试");
+        }
+    }
+
+    /** 已认领但没能开跑（线程池拒绝）：标成 failed，别让它一直停在 analyzing。 */
+    public void abortClaim(News claimed) {
+        store.markFailed(claimed.id());
     }
 
     /** 功能关着和模型没配好是两种状态，页面提示也不同。 */
@@ -141,18 +179,6 @@ public class AnalysisService {
     private News claimOrBusy(long id) {
         return store.claimOne(id).orElseThrow(
                 () -> new ApiException(409, "BUSY", "这条正在分析中，稍等几秒"));
-    }
-
-    /** 执行并把任何失败收敛成一句人话；原始信息留在执行器那行 WARN 里（按 id 能查）。 */
-    private News execute(News claimed, String actor) {
-        try {
-            runner.run(claimed, actor);
-            return store.findById(claimed.id()).orElse(claimed);
-        } catch (Exception e) {
-            // 原来把 e.getMessage() 原样回给前端，页面上就会出现 "Read timed out"、
-            // 上游 401 的 JSON 片段这类东西 —— 用户读不懂，也没法据此做任何事。
-            throw new ApiException(502, "MODEL_ERROR", "模型返回异常，稍后再试");
-        }
     }
 
     private boolean isFresh(News n) {

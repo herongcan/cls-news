@@ -77,6 +77,8 @@ flowchart LR
 
 `DeepSeekAnalyzer` 使用 JDK HttpClient 和仓库内的提示词，请求 JSON 输出，解析情绪方向、置信度、摘要、推断、行业和个股影响，并校验市场与股票代码。
 
+**流式分析**：`POST /api/news/{id}/analyze/stream` 同样先走 `AnalysisService.prepareAnalyze`（开关 / 就绪 / 缓存 / 导流 / 配额 / 认领），这些拒绝在开流前仍回普通 JSON 错误；通过后由 `AgentStreams` 线程池异步执行，SSE 事件顺序 `open` → 若干 `delta`（模型 `delta.content` 原文增量，`reasoning_content` 不转发）→ `done`（`{item, cached}`，形状同同步接口），开流后失败以 `error` 收尾。90 秒内缓存命中直接 `done` 且 `cached=true`。`DeepSeekAnalyzer` 请求体加 `stream=true` 与 `stream_options.include_usage=true`（usage 从带 usage 的末帧读取）；连接类失败且尚未吐出任何 `delta` 时立即重试，其余可重试失败等 0.5 秒，已经推过增量则不再重试。页面把已生成的 `summary` 从半截 JSON 里抠出来边写边显示，`done` 后换成结构化标签。同步接口 `/api/news/{id}/analyze` 保留不变。
+
 **两条链路策略不同、执行只有一份**：手动链路（缓存 / 导流 / 配额 / 认领）留在 `AnalysisService`，后台链路（批量 / 节奏 / 连续失败中止）留在 `AnalysisWorker`；记账、调用、落库只有 `AnalysisRunner`。开启 `app.analysis.auto` 后，`AnalysisWorker` 每 10 秒最多认领 3 条待处理新闻，与手动分析共用同一本账。
 
 **换一个分析实现**：实现 `Analyzer`，`id()` 决定 `app.analysis.provider` 能填什么，`requiresKey()`/`ready()` 说明它需不需要 key、现在能不能用，`describe()` 用于启动日志。额度、认领、落库都不在实现里，实现只负责「一条新闻 → 一份结构化结论」。
@@ -311,7 +313,7 @@ GROUP BY index_version, typeof(vec), length(vec);
 | 角色 | 含义 | 读 | 写 |
 | --- | --- | --- | --- |
 | `rw` | 可写账号（站主） | 全部 | 全部 |
-| `guest` | 游客（密码写在登录页上） | 除 `/api/visits`、`/api/visits/logs`、`/api/admin/**` 外全部（总开关关掉时再加 `/api/agent/**`） | `POST /api/visit/ping`；总开关开时：`POST /api/news/{id}/analyze`（且 `force≠true`）、`POST /api/agent/research`、`/stream` |
+| `guest` | 游客（密码写在登录页上） | 除 `/api/visits`、`/api/visits/logs`、`/api/admin/**` 外全部（总开关关掉时再加 `/api/agent/**`） | `POST /api/visit/ping`；总开关开时：`POST /api/news/{id}/analyze` 与 `/analyze/stream`（且 `force≠true`）、`POST /api/agent/research`、`/stream` |
 | `ro` | 只读账号 | 除 `/api/visits/logs` 外全部 | 只有 `POST /api/visit/ping` |
 
 容易搞错的几处：`guest` 能点单条分析但**不能** `force=true` 重算（重算绕过缓存，等于凭空多花钱）；`guest` 能问答但**不能**打 `POST /api/agent/provider/probe`（探针会真的请求一次上游并按次计费）；`ro` 能读 `/api/agent/threads`（纯读、0 token）但发起问答会 `403`；`/api/rag/search` 对全部角色开放，闸门是 `SearchThrottle` 而不是角色，仍是 `rw` 专属的只有 `/api/rag/index` 与 `/api/rag/state`。
@@ -332,7 +334,7 @@ curl -s -X PUT -H "Authorization: Bearer $TOK" -H 'Content-Type: application/jso
 # {"guestAiEnabled":false}
 ```
 
-关掉后两层同时生效：`BasicAuthFilter` 对 `guest` 的 `/api/agent/**`（含 GET）与 `POST /api/news/{id}/analyze` 一律 `403`；`/api/status` 下发 `guestAiEnabled=false`，前端把分析按钮与问答入口一起隐藏。已打开的页面要刷新才会消失（`/api/status` 只在启动/登录时取一次），但后端已经拦住。已签发的游客令牌不用作废，下一个请求就按新开关判。`/api/admin/**` 只有 `rw` 能访问，`guest` / `ro` 连 GET 都是 `403`。
+关掉后两层同时生效：`BasicAuthFilter` 对 `guest` 的 `/api/agent/**`（含 GET）与 `POST /api/news/{id}/analyze`（含 `/analyze/stream`）一律 `403`；`/api/status` 下发 `guestAiEnabled=false`，前端把分析按钮与问答入口一起隐藏。已打开的页面要刷新才会消失（`/api/status` 只在启动/登录时取一次），但后端已经拦住。已签发的游客令牌不用作废，下一个请求就按新开关判。`/api/admin/**` 只有 `rw` 能访问，`guest` / `ro` 连 GET 都是 `403`。
 
 **会话归属在 SQL 里收窄**，不靠「前端只显示自己的」：`/api/agent/threads` 与 `/{id}` 都按 `trigger_by = 当前账号` 过滤，别人的 id 一律 `404 NO_THREAD` —— 不区分「存在但不属于你」，那种区分等于替对方确认了这个 id 是真的。`thread_id` 形如 `t_20261130T150509_c58`（时间戳 + 4 位 hex），同秒内可枚举。
 

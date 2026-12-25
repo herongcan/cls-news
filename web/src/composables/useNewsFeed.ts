@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
-import { ApiError } from '@/api/http'
+import { ApiError, ensureAccessFresh } from '@/api/http'
 import {
-  analyzeNews,
+  analyzeNewsStream,
   fetchBefore,
   fetchLatest,
   fetchNewer,
@@ -9,7 +9,7 @@ import {
   searchNews,
   semanticSearch
 } from '@/api/news'
-import type { NewsItem, PageCursor, SemanticHit, Stats } from '@/api/types'
+import type { AnalyzeResponse, NewsItem, PageCursor, SemanticHit, Stats } from '@/api/types'
 import { useAuth } from '@/stores/auth'
 
 const PAGE = 10
@@ -55,6 +55,8 @@ export function useNewsFeed() {
   const error = ref('')
   const notice = ref('')
   const analyzing = ref<number[]>([])
+  // 流式生成中的原始文本（按新闻 id）：页面从里面抠出 summary 边生成边显示
+  const drafts = ref<Record<number, string>>({})
   const nextSince = ref(0)
   const matched = ref(0)
   let requestSeq = 0
@@ -77,6 +79,17 @@ export function useNewsFeed() {
 
   function isAnalyzing(id: number): boolean {
     return analyzing.value.indexOf(id) >= 0
+  }
+
+  function appendDraft(id: number, chunk: string): void {
+    drafts.value = { ...drafts.value, [id]: (drafts.value[id] || '') + chunk }
+  }
+
+  function clearDraft(id: number): void {
+    if (!(id in drafts.value)) return
+    const next = { ...drafts.value }
+    delete next[id]
+    drafts.value = next
   }
 
   function patch(id: number, next: Partial<NewsItem>): void {
@@ -317,8 +330,17 @@ export function useNewsFeed() {
     analyzing.value = [...analyzing.value, id]
     // 乐观置为 analyzing：按钮立刻变「分析中」，否则点了没反应人会怀疑没点上
     patch(id, { analysisStatus: 'analyzing' })
+    clearDraft(id)
     try {
-      const res = await analyzeNews(id)
+      // 流式请求不经过 request() 的续期与重登流程，开流前自己把令牌补新
+      await ensureAccessFresh()
+      const res = await new Promise<AnalyzeResponse>((resolve, reject) => {
+        analyzeNewsStream(id, {
+          onDelta: (chunk) => appendDraft(id, chunk),
+          onDone: (r) => resolve(r),
+          onError: (e) => reject(e)
+        })
+      })
       replace(res.item)
       if (res.item.analysisStatus === 'analyzing') await poll(id)
       // 顺手刷一次顶栏的「今日调用」：等 30 秒的静默增量再更新，看起来像这次没记账
@@ -331,6 +353,7 @@ export function useNewsFeed() {
       patch(id, { analysisStatus: rejected ? 'pending' : 'failed' })
       notice.value = e instanceof ApiError ? e.message : '分析失败'
     } finally {
+      clearDraft(id)
       analyzing.value = analyzing.value.filter((x) => x !== id)
     }
   }
@@ -369,6 +392,7 @@ export function useNewsFeed() {
     error,
     notice,
     analyzing,
+    drafts,
     matched,
     nextSince,
     state,

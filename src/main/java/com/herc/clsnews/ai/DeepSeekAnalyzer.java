@@ -9,9 +9,13 @@ import com.herc.clsnews.config.AppProps;
 import com.herc.clsnews.metrics.AiMetrics;
 import com.herc.clsnews.model.News;
 import io.micrometer.core.instrument.Timer;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -24,7 +28,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 @Component
 @Slf4j
@@ -36,12 +43,21 @@ public class DeepSeekAnalyzer implements Analyzer {
     private static final String PROMPT_RESOURCE = "prompts/analyze-news.md";
     private static final Set<String> DIRECTIONS = Set.of("bullish", "neutral", "bearish");
     private static final int MAX_ATTEMPTS = 2;
+    // 连接类失败（连不上/连接超时）立即重试，只有 5xx 这类服务端问题才等一会儿
+    private static final long RETRY_BACKOFF_MS = 500;
 
     private final AppProps props;
     private final ObjectMapper mapper;
     private final HttpClient http;
     private final PromptTemplate prompt;
     private final AiMetrics metrics;
+    // 流式响应拿到响应头后 HttpRequest.timeout 就不再管了：读一半卡住必须自己关流，
+    // 否则分析线程一直挂着，前面的兜底超时也白做
+    private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "analysis-stream-timeout");
+        t.setDaemon(true);
+        return t;
+    });
 
     private final String apiKey;
     private final String keySource;
@@ -57,7 +73,7 @@ public class DeepSeekAnalyzer implements Analyzer {
         this.metrics = metrics;
         this.prompt = PromptTemplate.load(PROMPT_RESOURCE, clock);
         this.http = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
+                .connectTimeout(Duration.ofSeconds(2))
                 .build();
 
         AppProps.Analysis cfg = props.getAnalysis();
@@ -84,14 +100,16 @@ public class DeepSeekAnalyzer implements Analyzer {
             throw new IllegalStateException("DeepSeek key 未配置，无法分析（采集正常）");
         }
         AppProps.Analysis cfg = props.getAnalysis();
-        String payload = buildPayload(cfg, prompt.system(), prompt.render(news));
+        String payload = buildPayload(cfg, prompt.system(), prompt.render(news), false);
 
         HttpResponse<String> resp = null;
         Exception last = null;
+        boolean connectFailure = false;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            connectFailure = false;
             java.util.concurrent.CompletableFuture<HttpResponse<String>> future = null;
             // 停表在 finally：超时那一次也要以真实耗时进总数，否则调 timeout-ms 时
-            // 最想看的那部分恰好被漏掉。两次尝试之间那 1.5 秒退避不计入 —— 那是等待，不是调用
+            // 最想看的那部分恰好被漏掉。两次尝试之间的退避不计入 —— 那是等待，不是调用
             Timer.Sample sample = metrics.start();
             try {
                 HttpRequest req = HttpRequest.newBuilder()
@@ -125,6 +143,7 @@ public class DeepSeekAnalyzer implements Analyzer {
                 // 网络异常被 CompletableFuture 包了一层，取 cause 才是真实原因
                 Throwable cause = e.getCause() == null ? e : e.getCause();
                 last = cause instanceof Exception ex ? ex : new IllegalStateException(cause);
+                connectFailure = isConnectFailure(cause);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw e;
@@ -132,8 +151,12 @@ public class DeepSeekAnalyzer implements Analyzer {
                 metrics.end(sample, AiMetrics.OP_ANALYSIS);
             }
             if (attempt < MAX_ATTEMPTS) {
-                log.warn("第 {} 次调用失败（{}），1.5 秒后重试", attempt, last.getMessage());
-                Thread.sleep(1_500);
+                long backoff = connectFailure ? 0 : RETRY_BACKOFF_MS;
+                log.warn("第 {} 次调用失败（{}），{}", attempt, last.getMessage(),
+                        backoff == 0 ? "立即重试" : "0.5 秒后重试");
+                if (backoff > 0) {
+                    Thread.sleep(backoff);
+                }
             }
         }
         if (resp == null || resp.statusCode() != 200) {
@@ -143,13 +166,188 @@ public class DeepSeekAnalyzer implements Analyzer {
         return parse(resp.body(), cfg.getModel(), news);
     }
 
-    private String buildPayload(AppProps.Analysis cfg, String system, String user) throws Exception {
+    /**
+     * 流式版：请求带 stream=true，模型每吐一段正文就回调 onDelta，读完后校验并落成结构化结论。
+     *
+     * <p>只转 delta.content（推理过程 reasoning_content 不进正文）：页面要的是结论边写边出，
+     * 不是把思考链摊给用户；而且思考帧可能几十上百条，转发只是白白加宽 SSE。
+     */
+    @Override
+    public AnalysisResult analyze(News news, Consumer<String> onDelta) throws Exception {
+        if (apiKey == null) {
+            throw new IllegalStateException("DeepSeek key 未配置，无法分析（采集正常）");
+        }
+        AppProps.Analysis cfg = props.getAnalysis();
+        String payload = buildPayload(cfg, prompt.system(), prompt.render(news), true);
+
+        Exception last = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            boolean connectFailure = false;
+            InputStream in = null;
+            java.util.concurrent.ScheduledFuture<?> guard = null;
+            java.util.concurrent.CompletableFuture<HttpResponse<InputStream>> future = null;
+            Streamed out = new Streamed();
+            Timer.Sample sample = metrics.start();
+            try {
+                HttpRequest req = HttpRequest.newBuilder()
+                        .uri(URI.create(trimSlash(cfg.getBaseUrl()) + "/chat/completions"))
+                        .timeout(Duration.ofMillis(cfg.getTimeoutMs()))
+                        .header("Authorization", "Bearer " + apiKey)
+                        .header("Content-Type", "application/json")
+                        .header("Accept", "text/event-stream")
+                        .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                        .build();
+
+                future = http.sendAsync(req, HttpResponse.BodyHandlers.ofInputStream());
+                HttpResponse<InputStream> resp =
+                        future.get(cfg.getTimeoutMs() + 5_000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (resp.statusCode() != 200) {
+                    String err = new String(resp.body().readAllBytes(), StandardCharsets.UTF_8);
+                    resp.body().close();
+                    // 4xx 重试没有意义（key 错、余额不足、参数错），5xx 才重试一次
+                    if (resp.statusCode() < 500) {
+                        throw new IllegalStateException(describe(resp.statusCode(), err));
+                    }
+                    last = new IllegalStateException(describe(resp.statusCode(), err));
+                } else {
+                    in = resp.body();
+                    final InputStream toClose = in;
+                    guard = watchdog.schedule(() -> {
+                        out.timedOut = true;
+                        try {
+                            toClose.close();
+                        } catch (Exception ignored) {
+                            // 关流失败也拦不住：读端总会在超时后被 emitter 结束，这里只是尽力止损
+                        }
+                    }, cfg.getTimeoutMs(), java.util.concurrent.TimeUnit.MILLISECONDS);
+
+                    readStream(in, out, onDelta);
+                    if (out.timedOut) {
+                        throw new java.util.concurrent.TimeoutException();
+                    }
+                    return parseContent(out.content.toString(), out.finish,
+                            out.model.isBlank() ? cfg.getModel() : out.model,
+                            out.tokensIn, out.tokensOut, news);
+                }
+            } catch (java.util.concurrent.TimeoutException e) {
+                if (future != null) {
+                    future.cancel(true);
+                }
+                last = new IllegalStateException("调用 DeepSeek 超时（" + cfg.getTimeoutMs() + "ms 未返回）");
+            } catch (java.util.concurrent.ExecutionException e) {
+                Throwable cause = e.getCause() == null ? e : e.getCause();
+                last = cause instanceof Exception ex ? ex : new IllegalStateException(cause);
+                connectFailure = isConnectFailure(cause);
+            } catch (java.io.IOException e) {
+                last = out.timedOut
+                        ? new IllegalStateException("调用 DeepSeek 超时（" + cfg.getTimeoutMs() + "ms 未返回）")
+                        : e;
+                connectFailure = !out.timedOut && isConnectFailure(e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw e;
+            } catch (IllegalStateException e) {
+                // 4xx 和 parseContent 的校验失败不重试：再调一次结果一样，还多烧一次钱
+                throw e;
+            } finally {
+                if (guard != null) {
+                    guard.cancel(false);
+                }
+                if (in != null) {
+                    try {
+                        in.close();
+                    } catch (Exception ignored) {
+                        // 已经结束或已断开，关不掉不是新问题
+                    }
+                }
+                metrics.end(sample, AiMetrics.OP_ANALYSIS);
+            }
+            if (out.emitted) {
+                // 半截内容已经推给页面了：重试会让用户看到两段拼起来的话
+                throw last != null ? last : new IllegalStateException("调用 DeepSeek 失败");
+            }
+            if (attempt < MAX_ATTEMPTS) {
+                long backoff = connectFailure ? 0 : RETRY_BACKOFF_MS;
+                log.warn("第 {} 次调用失败（{}），{}", attempt, last.getMessage(),
+                        backoff == 0 ? "立即重试" : "0.5 秒后重试");
+                if (backoff > 0) {
+                    Thread.sleep(backoff);
+                }
+            }
+        }
+        throw last != null ? last : new IllegalStateException("调用 DeepSeek 失败");
+    }
+
+    private void readStream(InputStream in, Streamed out, Consumer<String> onDelta) throws Exception {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.startsWith("data:")) {
+                    continue;
+                }
+                String data = line.substring(5).trim();
+                if (data.isEmpty()) {
+                    continue;
+                }
+                if ("[DONE]".equals(data)) {
+                    return;
+                }
+                JsonNode chunk = mapper.readTree(data);
+                if (chunk.path("model").isTextual()) {
+                    out.model = chunk.path("model").asText();
+                }
+                JsonNode usage = chunk.path("usage");
+                if (usage.isObject()) {
+                    out.tokensIn = usage.path("prompt_tokens").asLong(0);
+                    out.tokensOut = usage.path("completion_tokens").asLong(0);
+                }
+                JsonNode choice = chunk.path("choices").path(0);
+                JsonNode finishNode = choice.path("finish_reason");
+                if (finishNode.isTextual() && !finishNode.asText().isEmpty()) {
+                    out.finish = finishNode.asText();
+                }
+                // content 在思考帧里是 null：必须判 isTextual，NullNode.asText("") 不一定给空串
+                JsonNode deltaNode = choice.path("delta").path("content");
+                if (deltaNode.isTextual() && !deltaNode.asText().isEmpty()) {
+                    String delta = deltaNode.asText();
+                    out.content.append(delta);
+                    out.emitted = true;
+                    if (onDelta != null) {
+                        onDelta.accept(delta);
+                    }
+                }
+            }
+        }
+    }
+
+    private static final class Streamed {
+        final StringBuilder content = new StringBuilder();
+        String model = "";
+        String finish = "";
+        long tokensIn;
+        long tokensOut;
+        boolean emitted;
+        volatile boolean timedOut;
+    }
+
+    @PreDestroy
+    void shutdown() {
+        watchdog.shutdownNow();
+    }
+
+    private String buildPayload(AppProps.Analysis cfg, String system, String user, boolean stream)
+            throws Exception {
         ObjectNode body = mapper.createObjectNode();
         body.put("model", cfg.getModel());
         body.put("temperature", cfg.getTemperature());
         body.put("max_tokens", cfg.getMaxTokens());
         // 强制 JSON 输出：不加这个，模型偶尔会在 JSON 前后写一句「好的，分析如下」
         body.putObject("response_format").put("type", "json_object");
+        if (stream) {
+            body.put("stream", true);
+            // 流式默认不回 usage；不带这个最后就没有 token 数，账本和 /api/status 会少记
+            body.putObject("stream_options").put("include_usage", true);
+        }
         ArrayNode messages = body.putArray("messages");
         messages.addObject().put("role", "system").put("content", system);
         messages.addObject().put("role", "user").put("content", user);
@@ -161,14 +359,18 @@ public class DeepSeekAnalyzer implements Analyzer {
         JsonNode usage = root.path("usage");
         long in = usage.path("prompt_tokens").asLong(0);
         long out = usage.path("completion_tokens").asLong(0);
+        String model = root.path("model").asText(fallbackModel);
+        JsonNode choice = root.path("choices").path(0);
+        return parseContent(choice.path("message").path("content").asText(""),
+                choice.path("finish_reason").asText(""), model, in, out, news);
+    }
+
+    private AnalysisResult parseContent(String content, String finish, String model,
+                                        long in, long out, News news) throws Exception {
         calls.incrementAndGet();
         tokensIn.addAndGet(in);
         tokensOut.addAndGet(out);
 
-        String model = root.path("model").asText(fallbackModel);
-        JsonNode choice = root.path("choices").path(0);
-        String finish = choice.path("finish_reason").asText("");
-        String content = choice.path("message").path("content").asText("");
         if (content.isBlank()) {
             // 常见原因：max_tokens 被推理过程吃光，一个字都没留给正文
             throw new IllegalStateException("模型返回了空内容（finish_reason=" + finish
@@ -345,6 +547,17 @@ public class DeepSeekAnalyzer implements Analyzer {
     @Override
     public String usage() {
         return "calls=" + calls.get() + " tokens=" + (tokensIn.get() + tokensOut.get());
+    }
+
+    private static boolean isConnectFailure(Throwable t) {
+        for (Throwable c = t; c != null; c = c.getCause()) {
+            if (c instanceof java.net.http.HttpConnectTimeoutException
+                    || c instanceof java.net.ConnectException
+                    || c instanceof java.nio.channels.UnresolvedAddressException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String trimSlash(String s) {

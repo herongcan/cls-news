@@ -6,6 +6,8 @@ import com.herc.clsnews.store.NewsStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.function.Consumer;
+
 /**
  * 一条**已经认领到手**的电报，从记账到落库的这一段。
  *
@@ -52,9 +54,19 @@ public class AnalysisRunner {
      * @throws Exception 模型调用或序列化失败；此时该行已被标记 failed
      */
     public AnalysisResult run(News claimed, String actor) throws Exception {
+        return run(claimed, actor, null);
+    }
+
+    /**
+     * 带流式回调的执行：{@code onDelta} 为 null 时走非流式模型调用（后台/普通接口），
+     * 非 null 时把模型已生成的内容实时回调给调用方，其余记账与落库不变。
+     */
+    public AnalysisResult run(News claimed, String actor, Consumer<String> onDelta) throws Exception {
         store.recordCall(claimed.id(), actor);
         try {
-            AnalysisResult r = analyzer.analyze(claimed);
+            AnalysisResult r = onDelta == null
+                    ? analyzer.analyze(claimed)
+                    : analyzer.analyze(claimed, onDelta);
             store.saveAnalysis(claimed.id(), mapper.writeValueAsString(r), r.model());
             log.info("分析完成 id={} model={} sentiment={} conf={} actor={}",
                     claimed.id(), r.model(), r.sentiment(), r.confidence(), actor);

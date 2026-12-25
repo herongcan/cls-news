@@ -2,6 +2,8 @@ package com.herc.clsnews.ai;
 
 import com.herc.clsnews.model.News;
 
+import java.util.function.Consumer;
+
 /**
  * 单条电报的分析实现。一个实现就是一个可选的 {@code app.analysis.provider} 取值。
  *
@@ -53,4 +55,13 @@ public interface Analyzer {
     }
 
     AnalysisResult analyze(News news) throws Exception;
+
+    /**
+     * 流式分析：模型每吐出一段正文就回调一次 {@code onDelta}，返回值与非流式相同。
+     *
+     * <p>默认实现不流式（直接走 {@link #analyze(News)}）；{@code DeepSeekAnalyzer} 覆盖为真实增量。
+     */
+    default AnalysisResult analyze(News news, Consumer<String> onDelta) throws Exception {
+        return analyze(news);
+    }
 }

@@ -44,7 +44,7 @@ public class BasicAuthFilter extends OncePerRequestFilter {
 
     private static final Set<String> READ_ONLY_POST = Set.of("/api/visit/ping");
 
-    private static final Pattern ANALYZE_PATH = Pattern.compile("^/api/news/\\d+/analyze$");
+    private static final Pattern ANALYZE_PATH = Pattern.compile("^/api/news/\\d+/analyze(?:/stream)?$");
 
     private static final Set<String> GUEST_POST = Set.of(
             "/api/visit/ping", "/api/agent/research", "/api/agent/research/stream");

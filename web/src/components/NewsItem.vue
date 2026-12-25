@@ -8,6 +8,7 @@ const props = defineProps<{
   keyword: string
   canAnalyze: boolean
   analyzing: boolean
+  draft?: string
   highlight?: boolean
 }>()
 
@@ -37,6 +38,20 @@ const actionLabel = computed(() => {
   if (props.analyzing || props.item.analysisStatus === 'analyzing') return '分析中'
   if (props.item.analysisStatus === 'failed') return '重试分析'
   return '分析'
+})
+
+// 模型按提示词先输出 sentiment / confidence 再输出 summary：从半截原始 JSON 里把已生成
+// 的摘要抠出来，边写边显示。抠不到（还没写到 summary）就先只转圈，不把 JSON 符号糊到脸上
+const liveText = computed(() => {
+  const raw = props.draft || ''
+  if (!raw) return ''
+  const m = /"summary"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(raw)
+  if (!m) return ''
+  return m[1]
+    .replace(/\\n/g, ' ')
+    .replace(/\\t/g, ' ')
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, '\\')
 })
 
 const boardTip = computed(() => {
@@ -127,15 +142,17 @@ function openSource(): void {
           >{{ st.label }}{{ st.arrow }}</text>
           <text v-if="analysis.inference" class="inf">↳ {{ analysis.inference }}</text>
         </template>
-        <view
-          v-else-if="canAnalyze"
-          class="act"
-          :class="{ busy: analyzing || item.analysisStatus === 'analyzing', err: item.analysisStatus === 'failed' }"
-          @tap.stop="emit('analyze')"
-        >
-          <text v-if="analyzing || item.analysisStatus === 'analyzing'" class="spinner" />
-          <text>{{ actionLabel }}</text>
-        </view>
+        <template v-else-if="canAnalyze">
+          <view
+            class="act"
+            :class="{ busy: analyzing || item.analysisStatus === 'analyzing', err: item.analysisStatus === 'failed' }"
+            @tap.stop="emit('analyze')"
+          >
+            <text v-if="analyzing || item.analysisStatus === 'analyzing'" class="spinner" />
+            <text>{{ actionLabel }}</text>
+          </view>
+          <text v-if="liveText" class="live">{{ liveText }}</text>
+        </template>
       </view>
     </view>
   </view>
@@ -329,6 +346,13 @@ function openSource(): void {
   font-style: italic;
 }
 
+.live {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  word-break: break-word;
+}
 .act {
   display: inline-flex;
   align-items: center;

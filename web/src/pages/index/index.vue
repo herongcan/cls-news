@@ -24,6 +24,8 @@ const {
   loading,
   error,
   notice,
+  analyzing,
+  drafts,
   matched,
   state,
   reload,
@@ -520,6 +522,7 @@ function dismissNotice(): void {
             :keyword="listKeyword"
             :can-analyze="auth.canAnalyze"
             :analyzing="isAnalyzing(n.id)"
+            :draft="drafts[n.id] || ''"
             :highlight="highlightId === n.id"
             @analyze="analyze(n.id)"
           />
@@ -541,6 +544,7 @@ function dismissNotice(): void {
             :keyword="''"
             :can-analyze="auth.canAnalyze"
             :analyzing="isAnalyzing(n.id)"
+            :draft="drafts[n.id] || ''"
             :highlight="highlightId === n.id"
             @analyze="analyze(n.id)"
           />
